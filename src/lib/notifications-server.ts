@@ -126,9 +126,8 @@ export async function dispatchWorkflowNotification(
           ? `/payments?tab=REJECTED&${highlightSuffix}`
           : '/payments?tab=REJECTED';
         defaultTitle = `[${companyCode}] Payment Returned / Rejected`;
-        defaultBody = `${input.partyName} · ${formattedAmount} was rejected${
-          input.reason ? `: "${input.reason}"` : '.'
-        }`;
+        defaultBody = `${input.partyName} · ${formattedAmount} was rejected${input.reason ? `: "${input.reason}"` : '.'
+          }`;
         priority = 'urgent';
         actionLabel = 'Fix Returned Bill';
         break;

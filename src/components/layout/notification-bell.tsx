@@ -236,7 +236,7 @@ async function subscribeDeviceToPush(): Promise<{ ok: true } | { ok: false; erro
     if (syncExistingRes.ok) {
       return { ok: true };
     }
-    await existing.unsubscribe().catch(() => {});
+    await existing.unsubscribe().catch(() => { });
   }
 
   let subscription: globalThis.PushSubscription | null = null;
@@ -253,7 +253,7 @@ async function subscribeDeviceToPush(): Promise<{ ok: true } | { ok: false; erro
     // Clear any stale subscription, pause 500ms, and retry push registration once
     const stale = await reg.pushManager.getSubscription();
     if (stale) {
-      await stale.unsubscribe().catch(() => {});
+      await stale.unsubscribe().catch(() => { });
     }
     await new Promise((resolve) => setTimeout(resolve, 500));
 
@@ -472,10 +472,10 @@ export function NotificationBell({
     };
     if (unreadCount > 0) {
       if (typeof nav.setAppBadge === 'function') {
-        void nav.setAppBadge(unreadCount).catch(() => {});
+        void nav.setAppBadge(unreadCount).catch(() => { });
       }
     } else if (typeof nav.clearAppBadge === 'function') {
-      void nav.clearAppBadge().catch(() => {});
+      void nav.clearAppBadge().catch(() => { });
     }
   }, [unreadCount]);
 
@@ -674,11 +674,10 @@ export function NotificationBell({
                 title={isSoundMuted ? 'Unmute alert sound' : 'Mute alert sound'}
                 aria-label={isSoundMuted ? 'Unmute alert sound' : 'Mute alert sound'}
                 aria-pressed={isSoundMuted}
-                className={`p-1 rounded transition-colors cursor-pointer ${
-                  isSoundMuted
+                className={`p-1 rounded transition-colors cursor-pointer ${isSoundMuted
                     ? 'text-[#7F1D1D] bg-[#7F1D1D]/10 hover:bg-[#7F1D1D]/15'
                     : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200/60'
-                }`}
+                  }`}
               >
                 {isSoundMuted ? (
                   <VolumeX className="w-3.5 h-3.5" />

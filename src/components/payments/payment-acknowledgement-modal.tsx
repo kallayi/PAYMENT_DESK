@@ -510,20 +510,15 @@ export function PaymentAcknowledgementModal({
   const payeeAccountNo =
     payment.vendor?.account_number || payment.vendor?.bank_account_no || '—';
 
-  const cleanRemarks = (payment.remarks || '').trim();
   const rawInvoiceRef = (payment.invoice_ref || '').trim();
   const isPlaceholderInvoice =
     !rawInvoiceRef ||
     ['na', 'n/a', '-', 'none'].includes(rawInvoiceRef.toLowerCase());
   const cleanInvoiceRef = isPlaceholderInvoice ? '' : rawInvoiceRef;
+  const cleanRemarks = (payment.remarks || '').trim();
 
-  const referenceId = cleanInvoiceRef || 'On Account';
-  const remarkText =
-    cleanRemarks && cleanRemarks.toLowerCase() !== cleanInvoiceRef.toLowerCase()
-      ? cleanRemarks
-      : cleanInvoiceRef
-        ? `Against Invoice ${cleanInvoiceRef}`
-        : payment.purpose || 'Payment Settlement';
+  const referenceId = '0';
+  const remarkText = cleanInvoiceRef || cleanRemarks || '-';
 
   const settlementRef = isCheque
     ? payment.cheque_number || '—'

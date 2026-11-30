@@ -134,7 +134,7 @@ self.addEventListener('push', (event) => {
     typeof self.navigator.setAppBadge === 'function'
   ) {
     tasks.push(
-      Promise.resolve(self.navigator.setAppBadge(payload.badgeCount)).catch(() => {})
+      Promise.resolve(self.navigator.setAppBadge(payload.badgeCount)).catch(() => { })
     );
   }
 
