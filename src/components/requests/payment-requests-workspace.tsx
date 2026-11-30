@@ -425,7 +425,7 @@ export function PaymentRequestsWorkspace({
     setSubMode('NEFT_RTGS');
     setSubGrossAmount(String(req.gross_amount));
     setSubTdsAmount('0');
-    setSubInvoiceRef(req.invoice_ref || '');
+    setSubInvoiceRef(req.invoice_ref ? req.invoice_ref.trim() : '');
     setSubPurpose(req.purpose || '');
     setSubDueDate(req.due_date || getTodayISTDateString());
     setSubRemarks(req.remarks || '');
@@ -1141,7 +1141,7 @@ export function PaymentRequestsWorkspace({
               </div>
               <div>
                 <Label htmlFor="req-inv" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Invoice / Bill Ref
+                  Invoice / Reference ID
                 </Label>
                 <Input
                   id="req-inv"
@@ -1152,6 +1152,9 @@ export function PaymentRequestsWorkspace({
                   disabled={isCreatingRequest}
                   className="min-h-[40px] text-sm font-mono"
                 />
+                <p className="text-[10px] text-slate-500 mt-1">
+                  Optional — shown as &ldquo;Remark&rdquo; on Payment Advice slip (uses Purpose if left blank)
+                </p>
               </div>
             </div>
 
@@ -1590,7 +1593,7 @@ export function PaymentRequestsWorkspace({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <Label htmlFor="sub-inv" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Invoice / Bill Ref
+                    Invoice / Reference ID
                   </Label>
                   <Input
                     id="sub-inv"
@@ -1601,6 +1604,9 @@ export function PaymentRequestsWorkspace({
                     disabled={isSubmittingWorkflow}
                     className="min-h-[40px] text-xs font-mono"
                   />
+                  <p className="text-[10px] text-slate-500 mt-1">
+                    Optional — shown as &ldquo;Remark&rdquo; on Payment Advice slip (uses Purpose if left blank)
+                  </p>
                 </div>
                 <div className="sm:col-span-2">
                   <Label htmlFor="sub-purpose" className="block text-xs font-semibold text-slate-700 mb-1">

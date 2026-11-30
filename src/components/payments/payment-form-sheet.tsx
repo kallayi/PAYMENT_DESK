@@ -861,7 +861,7 @@ export function PaymentFormSheet({
                 htmlFor="payment-ref"
                 className="block text-xs font-semibold text-slate-800 tracking-tight mb-1"
               >
-                Invoice / Ref No <span className="text-slate-500 font-normal">(Optional)</span>
+                Invoice / Reference ID <span className="text-slate-500 font-normal">(Optional)</span>
               </label>
               <input
                 id="payment-ref"
@@ -871,6 +871,9 @@ export function PaymentFormSheet({
                 onChange={(e) => setInvoiceRef(e.target.value)}
                 className="w-full min-h-[44px] sm:min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-950 font-medium placeholder:text-slate-500 shadow-sm tabular-nums hover:border-slate-400 outline-none focus:border-[#7F1D1D] focus:ring-2 focus:ring-[#7F1D1D]/15 transition-colors"
               />
+              <p className="text-[11px] text-slate-500 mt-1">
+                Optional — shown as &ldquo;Remark&rdquo; on Payment Advice slip (uses Purpose if left blank)
+              </p>
 
               {duplicateWarning?.isDuplicate && (
                 <div className="mt-2 p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-xs text-amber-900 flex items-start gap-2 animate-in fade-in-50">
