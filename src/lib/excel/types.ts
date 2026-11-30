@@ -18,6 +18,7 @@ export interface BulkExportRow {
   whatsappNumber?: string | null;
   companyCode: string;
   paymentMode?: PaymentMode;
+  customerRefSeq?: number;
 }
 
 export interface IfscSplitResult {

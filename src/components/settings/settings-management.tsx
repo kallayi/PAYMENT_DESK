@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { useRouter } from 'next/navigation';
 import {
   UserPlus,
   Plus,
@@ -65,6 +66,7 @@ export function SettingsManagement({
   activeCompany,
   allCompanies,
 }: SettingsManagementProps) {
+  const router = useRouter();
   const [activeTab, setActiveTab] = React.useState<'users' | 'banks'>('users');
   const [mobileSection, setMobileSection] = React.useState<'company' | 'team' | 'banks' | 'theme'>('company');
   const [users, setUsers] = React.useState<EnrichedProfile[]>(initialUsers);
@@ -293,16 +295,25 @@ export function SettingsManagement({
   // Submit Add Bank
   function onAddBankSubmit(data: CompanyBankInput) {
     startTransition(async () => {
+      const cleanFullDebit = (data.full_debit_account_number || '')
+        .replace(/[\s\u200B-\u200D\uFEFF-]+/g, '')
+        .trim()
+        .toUpperCase();
       const res = await createCompanyBank({
         ...data,
+        full_debit_account_number: cleanFullDebit || null,
         company_id: activeCompany?.id,
       });
       if (!res.success) {
         toast.error(res.error);
       } else {
         toast.success(`Added bank "${res.data.bank_name || res.data.full_name}"`);
-        setBanks((prev) => [...prev, res.data]);
+        setBanks((prev) => [
+          ...(res.data.is_primary ? prev.map((b) => ({ ...b, is_primary: false })) : prev),
+          res.data,
+        ]);
         setIsAddBankOpen(false);
+        router.refresh();
       }
     });
   }
@@ -311,15 +322,26 @@ export function SettingsManagement({
   function onEditBankSubmit(data: CompanyBankInput) {
     if (!editingBank) return;
     startTransition(async () => {
-      const res = await updateCompanyBank(editingBank.id, data);
+      const cleanFullDebit = (data.full_debit_account_number || '')
+        .replace(/[\s\u200B-\u200D\uFEFF-]+/g, '')
+        .trim()
+        .toUpperCase();
+      const res = await updateCompanyBank(editingBank.id, {
+        ...data,
+        full_debit_account_number: cleanFullDebit || null,
+      });
       if (!res.success) {
         toast.error(res.error);
       } else {
         toast.success(`Updated bank "${res.data.bank_name || res.data.full_name}"`);
         setBanks((prev) =>
-          prev.map((b) => (b.id === editingBank.id ? res.data : b))
+          prev.map((b) => {
+            if (b.id === editingBank.id) return res.data;
+            return res.data.is_primary ? { ...b, is_primary: false } : b;
+          })
         );
         setEditingBank(null);
+        router.refresh();
       }
     });
   }
@@ -1008,6 +1030,16 @@ export function SettingsManagement({
                     </div>
                     <div className="text-xs text-slate-500 mt-1 break-words">
                       IFSC Prefix: <span className="font-mono font-bold text-slate-800">{b.ifsc_prefix || '—'}</span> · A/C: <span className="tabular-nums font-medium text-slate-700">{b.account_number_masked || b.account_mask || 'Not set'}</span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-1">
+                      Debit A/C (Excel):{' '}
+                      {b.full_debit_account_number?.trim() ? (
+                        <span className="font-mono font-semibold text-emerald-700">
+                          ••••{b.full_debit_account_number.trim().slice(-4)} ✓
+                        </span>
+                      ) : (
+                        <span className="font-semibold text-amber-700">Not set</span>
+                      )}
                     </div>
                   </div>
                   <span

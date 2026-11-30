@@ -135,7 +135,10 @@ export function ManageBanksModal({
     const cleanShort = shortCode.trim().toUpperCase();
     const cleanPrefix = ifscPrefix.replace(/\s+/g, '').trim().toUpperCase();
     const cleanMasked = maskedAccount.trim();
-    const cleanFullDebit = fullDebitAccount.replace(/\s+/g, '').trim().toUpperCase();
+    const cleanFullDebit = fullDebitAccount
+      .replace(/[\s\u200B-\u200D\uFEFF-]+/g, '')
+      .trim()
+      .toUpperCase();
 
     if (!cleanName) {
       setFormError('Bank Name is required.');
@@ -348,7 +351,7 @@ export function ManageBanksModal({
                 const fullName = bank.bank_name || bank.full_name || 'Bank';
                 const masked = bank.account_number_masked || bank.account_mask;
                 const cleanFullDebit = (bank.full_debit_account_number || '')
-                  .replace(/\s+/g, '')
+                  .replace(/[\s\u200B-\u200D\uFEFF-]+/g, '')
                   .trim();
                 const isToggling = togglingBankId === bank.id;
 
@@ -567,7 +570,11 @@ export function ManageBanksModal({
                   id="mb-full-debit"
                   value={fullDebitAccount}
                   onChange={(e) =>
-                    setFullDebitAccount(e.target.value.replace(/\s+/g, '').toUpperCase())
+                    setFullDebitAccount(
+                      e.target.value
+                        .replace(/[\s\u200B-\u200D\uFEFF-]+/g, '')
+                        .toUpperCase()
+                    )
                   }
                   placeholder="e.g. 921020012345074 (optional for non-Axis banks)"
                   disabled={isSaving}

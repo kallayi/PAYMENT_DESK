@@ -104,6 +104,34 @@ export function PaymentsWorkspace({
   const [banks, setBanks] = React.useState<CompanyBank[]>(initialBanks);
   const [purposes, setPurposes] = React.useState<PaymentPurpose[]>(initialPurposes);
 
+  const deductLocalBankBalances = React.useCallback((settledItems: PaymentItem[]) => {
+    const deductedByBank = new Map<string, number>();
+    for (const item of settledItems) {
+      if (!item.source_bank_id) continue;
+      const net = Number(
+        item.net_payable ?? Math.max(0, Number(item.amount || 0) - Number(item.tds || 0))
+      );
+      if (!Number.isFinite(net) || net <= 0) continue;
+      deductedByBank.set(item.source_bank_id, (deductedByBank.get(item.source_bank_id) ?? 0) + net);
+    }
+    if (deductedByBank.size === 0) return;
+
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+    setBanks((prev) =>
+      prev.map((bank) => {
+        const totalDeductedForBank = deductedByBank.get(bank.id);
+        if (!totalDeductedForBank) return bank;
+        return {
+          ...bank,
+          available_balance: Math.max(
+            0,
+            round2((bank.available_balance ?? 0) - totalDeductedForBank)
+          ),
+        };
+      })
+    );
+  }, []);
+
   // Active Tab: Defaults to DRAFT
   const [activeTab, setActiveTab] = React.useState<PreparerTab>('DRAFT');
   const [modeFilter, setModeFilter] = React.useState<'ALL' | PaymentMode>('ALL');
@@ -1406,6 +1434,7 @@ export function PaymentsWorkspace({
           setPayments((prev) =>
             prev.map((p) => (p.id === paidItem.id ? paidItem : p))
           );
+          deductLocalBankBalances([paidItem]);
           setSelectedApprovedIds((prev) => {
             const next = new Set(prev);
             next.delete(paidItem.id);
@@ -1427,6 +1456,7 @@ export function PaymentsWorkspace({
           setPayments((prev) =>
             prev.map((p) => settledMap.get(p.id) || p)
           );
+          deductLocalBankBalances(settledItems);
           setSelectedApprovedIds((prev) => {
             const next = new Set(prev);
             for (const item of settledItems) {
@@ -1492,6 +1522,12 @@ export function PaymentsWorkspace({
         onOpenManageBanks={() => {
           setIsExcelModalOpen(false);
           setIsManageBanksModalOpen(true);
+        }}
+        onBankUpdated={(updatedBank) => {
+          setBanks((prev) =>
+            prev.map((b) => (b.id === updatedBank.id ? updatedBank : b))
+          );
+          refreshServerState();
         }}
         onProceedToBatch={(items) => {
           setIsExcelModalOpen(false);

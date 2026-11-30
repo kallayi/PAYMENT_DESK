@@ -185,6 +185,20 @@ function getPageTitle(pathname: string, activeCompanyName?: string): string {
   return activeCompanyName || 'Payment Desk';
 }
 
+function getMobilePageTitle(pathname: string): string {
+  if (pathname.startsWith('/approvals')) return 'Approvals';
+  if (pathname.startsWith('/payments')) return 'Payments';
+  if (pathname.startsWith('/requests')) return 'Requests';
+  if (pathname.startsWith('/tracker')) return 'Tracker';
+  if (pathname.startsWith('/verify')) return 'Verify';
+  if (pathname.startsWith('/audit')) return 'Audit';
+  if (pathname.startsWith('/reminders')) return 'Reminders';
+  if (pathname.startsWith('/history')) return 'History';
+  if (pathname.startsWith('/vendors')) return 'Vendors';
+  if (pathname.startsWith('/settings')) return 'Settings';
+  return 'Payment Desk';
+}
+
 function isItemActive(item: NavItem, pathname: string): boolean {
   return pathname === item.href || (item.href !== '/' && pathname.startsWith(item.href));
 }
@@ -306,6 +320,7 @@ export function AppShell({
   const mobileNavItems = getMobileNavItems(navItems);
   const roleDisplay = getRoleDisplay(profile.role);
   const pageTitle = getPageTitle(pathname, activeCompany?.name);
+  const mobilePageTitle = getMobilePageTitle(pathname);
 
   const bottomGridCols =
     mobileNavItems.length <= 2
@@ -409,7 +424,10 @@ export function AppShell({
                 companyCode={activeCompany?.code}
               />
             </Link>
-            <span className="text-sm font-bold text-slate-900 truncate">
+            <span className="lg:hidden text-[13px] font-bold text-slate-900 truncate">
+              {mobilePageTitle}
+            </span>
+            <span className="hidden lg:inline text-sm font-bold text-slate-900 truncate">
               {pageTitle}
             </span>
           </div>

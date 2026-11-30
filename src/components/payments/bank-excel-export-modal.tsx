@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { useRouter } from 'next/navigation';
 import {
   Dialog,
   DialogContent,
@@ -10,6 +11,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
   FileSpreadsheet,
   Download,
@@ -20,8 +22,10 @@ import {
   CheckCircle2,
   ArrowRight,
   BellRing,
+  Save,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { saveBankDebitAccount } from '@/actions/banks';
 import { notifyApproverBankBatchReady } from '@/actions/payments';
 import { splitRowsByIfsc } from '@/lib/excel/ifsc';
 import type { BankBatchType, BulkExportRow } from '@/lib/excel/types';
@@ -37,6 +41,7 @@ interface BankExcelExportModalProps {
   companyCode?: string;
   onProceedToBatch?: (items: PaymentItem[]) => void;
   onOpenManageBanks?: () => void;
+  onBankUpdated?: (updatedBank: CompanyBank) => void;
 }
 
 function isAxisBank(bank: CompanyBank): boolean {
@@ -59,7 +64,9 @@ export function BankExcelExportModal({
   companyCode = 'INDFURN',
   onProceedToBatch,
   onOpenManageBanks,
+  onBankUpdated,
 }: BankExcelExportModalProps) {
+  const router = useRouter();
   const axisBanks = React.useMemo(
     () => banks.filter((b) => b.is_active && isAxisBank(b)),
     [banks]
@@ -79,6 +86,8 @@ export function BankExcelExportModal({
     () => new Set()
   );
   const [isAlertingApprover, setIsAlertingApprover] = React.useState<boolean>(false);
+  const [inlineDebitInput, setInlineDebitInput] = React.useState<string>('');
+  const [isSavingDebit, setIsSavingDebit] = React.useState<boolean>(false);
 
   React.useEffect(() => {
     if (!open) return;
@@ -108,13 +117,17 @@ export function BankExcelExportModal({
 
   React.useEffect(() => {
     setDownloadedTypes(new Set());
-  }, [selectedBankId, templateCategory]);
+    setInlineDebitInput('');
+  }, [selectedBankId, templateCategory, open]);
 
   const selectedBank = axisBanks.find((b) => b.id === selectedBankId) || null;
   const bankShortCode = (selectedBank?.short_code || selectedBank?.short_name || 'AXIS').toUpperCase();
   const bankIfscPrefix = ((selectedBank?.ifsc_prefix || 'UTIB').trim().toUpperCase().slice(0, 4)) || 'UTIB';
   const isAxisSourceBank = bankShortCode.includes('AXIS') || bankIfscPrefix === 'UTIB';
-  const cleanFullDebit = (selectedBank?.full_debit_account_number || '').replace(/\s+/g, '').trim();
+  const cleanFullDebit = (selectedBank?.full_debit_account_number || '')
+    .replace(/[\s\u200B-\u200D\uFEFF-]+/g, '')
+    .trim()
+    .toUpperCase();
 
   // Count non-Axis items excluded from Axis bulk export
   const nonAxisSkippedCount = React.useMemo(
@@ -198,6 +211,14 @@ export function BankExcelExportModal({
 
     if (targetRows.length === 0 || !selectedBankId) return false;
 
+    if (!cleanFullDebit) {
+      toast.error(
+        `Corporate Debit Account Number is not set for ${bankShortCode}. Please save it above before downloading.`
+      );
+      document.getElementById('inline-debit-account')?.focus();
+      return false;
+    }
+
     const res = await fetch('/api/export/bank-excel', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -250,6 +271,39 @@ export function BankExcelExportModal({
       toast.error('Network error while downloading Excel file.');
     } finally {
       setDownloadingType(null);
+    }
+  };
+
+  const handleSaveInlineDebit = async () => {
+    if (!selectedBank || isSavingDebit) return;
+    const cleaned = inlineDebitInput
+      .replace(/[\s\u200B-\u200D\uFEFF-]+/g, '')
+      .trim()
+      .toUpperCase();
+    if (!/^[A-Z0-9]{6,34}$/.test(cleaned)) {
+      toast.error(
+        'Enter a valid Corporate Debit Account Number (6–34 alphanumeric characters).'
+      );
+      return;
+    }
+
+    setIsSavingDebit(true);
+    try {
+      const res = await saveBankDebitAccount(selectedBank.id, cleaned);
+      if (!res.success) {
+        toast.error(res.error);
+        return;
+      }
+      onBankUpdated?.(res.data);
+      setInlineDebitInput('');
+      router.refresh();
+      toast.success(
+        `Saved Debit A/C (••••${cleaned.slice(-4)}) for ${bankShortCode}`
+      );
+    } catch {
+      toast.error('Failed to save Corporate Debit Account Number.');
+    } finally {
+      setIsSavingDebit(false);
     }
   };
 
@@ -447,26 +501,65 @@ export function BankExcelExportModal({
             </div>
           )}
 
-          {/* CORPORATE DEBIT ACCOUNT HINT */}
+          {/* CORPORATE DEBIT ACCOUNT QUICK-SAVE BAR */}
           {selectedBank && !cleanFullDebit && (
-            <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-start gap-2 min-w-0 flex-1">
-                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                <span>
-                  <strong>Full Corporate Debit A/C is not set</strong> for {bankShortCode}. Column 1 will be left blank until configured.
-                </span>
+            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-start gap-2 min-w-0 flex-1 text-xs text-amber-900">
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>Corporate Debit Account Number is required for {bankShortCode}</strong> (writes Column 1 in Axis Bulk Excel).
+                  </span>
+                </div>
+                {onOpenManageBanks && (
+                  <button
+                    type="button"
+                    onClick={onOpenManageBanks}
+                    className="text-[11px] font-semibold text-amber-900 underline hover:text-amber-700 shrink-0 cursor-pointer"
+                  >
+                    Open Manage Banks
+                  </button>
+                )}
               </div>
-              {onOpenManageBanks && (
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <Input
+                  id="inline-debit-account"
+                  type="text"
+                  value={inlineDebitInput}
+                  onChange={(e) =>
+                    setInlineDebitInput(
+                      e.target.value
+                        .replace(/[\s\u200B-\u200D\uFEFF-]+/g, '')
+                        .toUpperCase()
+                    )
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleSaveInlineDebit();
+                    }
+                  }}
+                  placeholder="Enter Corporate Debit Account Number (e.g. 921020012345074)"
+                  disabled={isSavingDebit}
+                  maxLength={34}
+                  className="flex-1 min-h-[38px] bg-white font-mono text-xs tabular-nums"
+                />
                 <Button
                   type="button"
-                  variant="outline"
                   size="sm"
-                  onClick={onOpenManageBanks}
-                  className="h-7 px-2.5 text-[11px] font-semibold bg-white border-amber-300 text-amber-900 hover:bg-amber-100 shrink-0 cursor-pointer"
+                  onClick={handleSaveInlineDebit}
+                  disabled={isSavingDebit || !inlineDebitInput.trim()}
+                  className="min-h-[38px] px-3.5 bg-[#7F1D1D] hover:bg-[#991B1B] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
                 >
-                  Set Debit A/C Now
+                  {isSavingDebit ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Save className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isSavingDebit ? 'Saving...' : 'Save Debit A/C'}</span>
                 </Button>
-              )}
+              </div>
             </div>
           )}
 

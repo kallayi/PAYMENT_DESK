@@ -542,6 +542,24 @@ export type Database = {
         Update: Partial<Omit<AuditLog, 'id'>>;
         Relationships: [];
       };
+      bank_export_sequences: {
+        Row: {
+          company_id: string;
+          last_seq: number;
+          updated_at: string;
+        };
+        Insert: {
+          company_id: string;
+          last_seq?: number;
+          updated_at?: string;
+        };
+        Update: {
+          company_id?: string;
+          last_seq?: number;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
     };
     Views: {
       [_ in never]: never;
@@ -578,6 +596,13 @@ export type Database = {
           item_count: number;
           total_amount: number;
         };
+      };
+      reserve_bank_export_sequence: {
+        Args: {
+          p_company_id: string;
+          p_count: number;
+        };
+        Returns: number;
       };
     };
     Enums: {

@@ -74,7 +74,10 @@ function resolveValidatedIfscPrefix(
 function normalizeFullDebitAccount(
   raw: string | null | undefined
 ): { valid: true; value: string | null } | { valid: false; error: string } {
-  const cleaned = (raw || '').replace(/\s+/g, '').trim().toUpperCase();
+  const cleaned = (raw || '')
+    .replace(/[\s\u200B-\u200D\uFEFF-]+/g, '')
+    .trim()
+    .toUpperCase();
   if (!cleaned) {
     return { valid: true, value: null };
   }
@@ -82,10 +85,21 @@ function normalizeFullDebitAccount(
     return {
       valid: false,
       error:
-        'Full Corporate Debit Account Number must be at least 6 alphanumeric characters (no spaces).',
+        'Full Corporate Debit Account Number must be 6–34 alphanumeric characters (no spaces or special symbols).',
     };
   }
   return { valid: true, value: cleaned };
+}
+
+function formatBankMutationError(
+  err: { message?: string } | null | undefined,
+  fallback: string
+): string {
+  const msg = (err?.message || '').trim();
+  if (msg.toLowerCase().includes('full_debit_account_number')) {
+    return 'Database column "full_debit_account_number" is missing on company_banks. Please run supabase/migrations/004_payment_advice_and_whatsapp.sql in Supabase SQL Editor and retry.';
+  }
+  return msg || fallback;
 }
 
 function resolveMaskedAccount(
@@ -248,13 +262,22 @@ export async function createCompanyBank(
     .single();
 
   if (error || !created) {
-    return { success: false, error: error?.message || 'Failed to add company bank.' };
+    return {
+      success: false,
+      error: formatBankMutationError(error, 'Failed to add company bank.'),
+    };
   }
+
+  const savedBank: CompanyBank = {
+    ...(created as CompanyBank),
+    full_debit_account_number:
+      (created as CompanyBank).full_debit_account_number ?? debitCheck.value,
+  };
 
   await logBankAuditEvent({
     supabase,
     companyId,
-    bankId: created.id,
+    bankId: savedBank.id,
     userId: user.id,
     action: 'BANK_CREATED',
     newData: {
@@ -269,7 +292,7 @@ export async function createCompanyBank(
   });
 
   revalidateBankDependentPaths();
-  return { success: true, data: created as CompanyBank };
+  return { success: true, data: savedBank };
 }
 
 export async function updateCompanyBank(
@@ -431,8 +454,17 @@ export async function updateCompanyBank(
     .single();
 
   if (error || !updated) {
-    return { success: false, error: error?.message || 'Failed to update company bank.' };
+    return {
+      success: false,
+      error: formatBankMutationError(error, 'Failed to update company bank.'),
+    };
   }
+
+  const savedBank: CompanyBank = {
+    ...(updated as CompanyBank),
+    full_debit_account_number:
+      (updated as CompanyBank).full_debit_account_number ?? debitCheck.value,
+  };
 
   await logBankAuditEvent({
     supabase,
@@ -461,7 +493,137 @@ export async function updateCompanyBank(
   });
 
   revalidateBankDependentPaths();
-  return { success: true, data: updated as CompanyBank };
+  return { success: true, data: savedBank };
+}
+
+const saveBankDebitAccountSchema = z.object({
+  bankId: z.string().uuid('Valid bank ID is required.'),
+  fullDebitAccountNumber: z
+    .string()
+    .trim()
+    .min(1, 'Corporate Debit Account Number is required.'),
+});
+
+export async function saveBankDebitAccount(
+  bankId: string,
+  fullDebitAccountNumber: string
+): Promise<ActionResult<CompanyBank>> {
+  const parsed = saveBankDebitAccountSchema.safeParse({
+    bankId,
+    fullDebitAccountNumber,
+  });
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: parsed.error.issues[0]?.message || 'Invalid Corporate Debit Account Number.',
+    };
+  }
+
+  const debitCheck = normalizeFullDebitAccount(parsed.data.fullDebitAccountNumber);
+  if (!debitCheck.valid || !debitCheck.value) {
+    return {
+      success: false,
+      error: !debitCheck.valid
+        ? debitCheck.error
+        : 'Corporate Debit Account Number is required.',
+    };
+  }
+
+  const supabase = await createClient();
+  const { user, profile, activeCompany, allowedCompanies } =
+    await getCurrentUserContext();
+
+  if (!user) {
+    return { success: false, error: 'Unauthorized. Please sign in.' };
+  }
+
+  if (!profile || !profile.is_active || (profile.role !== 'PREPARER' && !profile.is_admin)) {
+    return {
+      success: false,
+      error: 'Only Accounts Preparers or Administrators can update Corporate Debit Account Numbers.',
+    };
+  }
+
+  if (!activeCompany) {
+    return { success: false, error: 'A company workspace must be active.' };
+  }
+
+  const db = getBankWriteClient(supabase);
+  const { data: currentBank } = await db
+    .from('company_banks')
+    .select('*')
+    .eq('id', parsed.data.bankId)
+    .maybeSingle();
+
+  if (!currentBank) {
+    return { success: false, error: 'Company bank record not found.' };
+  }
+
+  if (!allowedCompanies.some((c) => c.id === currentBank.company_id)) {
+    return {
+      success: false,
+      error: 'Access denied: You do not have permission to edit banks for this company.',
+    };
+  }
+
+  if (!profile.is_admin && currentBank.company_id !== activeCompany.id) {
+    return {
+      success: false,
+      error: 'Access denied: This bank does not belong to the active company workspace.',
+    };
+  }
+
+  const companyId = currentBank.company_id || activeCompany.id;
+  const maskedAccount = resolveMaskedAccount(
+    currentBank.account_number_masked,
+    currentBank.account_mask,
+    debitCheck.value
+  );
+
+  const { data: updated, error } = await db
+    .from('company_banks')
+    .update({
+      full_debit_account_number: debitCheck.value,
+      account_number_masked: maskedAccount,
+      account_mask: maskedAccount,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', parsed.data.bankId)
+    .eq('company_id', companyId)
+    .select('*, balance_updater:profiles!balance_updated_by(full_name)')
+    .single();
+
+  if (error || !updated) {
+    return {
+      success: false,
+      error: formatBankMutationError(error, 'Failed to save Corporate Debit Account Number.'),
+    };
+  }
+
+  const savedBank: CompanyBank = {
+    ...(updated as CompanyBank),
+    full_debit_account_number:
+      (updated as CompanyBank).full_debit_account_number ?? debitCheck.value,
+  };
+
+  await logBankAuditEvent({
+    supabase,
+    companyId,
+    bankId: parsed.data.bankId,
+    userId: user.id,
+    action: 'BANK_UPDATED',
+    oldData: {
+      short_code: currentBank.short_code,
+      has_full_debit_account: Boolean(currentBank.full_debit_account_number),
+    },
+    newData: {
+      short_code: currentBank.short_code,
+      has_full_debit_account: true,
+    },
+  });
+
+  revalidateBankDependentPaths();
+  return { success: true, data: savedBank };
 }
 
 export async function toggleCompanyBankActive(

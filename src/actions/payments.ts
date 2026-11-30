@@ -1817,6 +1817,7 @@ export async function markPaymentPaid(
 
   revalidatePath('/payments');
   revalidatePath('/approvals');
+  revalidatePath('/verify');
   revalidatePath('/tracker');
   revalidatePath('/audit');
   revalidatePath('/history');
@@ -2166,6 +2167,8 @@ export async function settlePaymentBatch(
   }
 
   revalidatePath('/payments');
+  revalidatePath('/approvals');
+  revalidatePath('/verify');
   revalidatePath('/tracker');
   revalidatePath('/history');
   revalidatePath('/audit');

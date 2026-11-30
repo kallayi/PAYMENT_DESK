@@ -21,11 +21,14 @@ function getTodayISTParts(): { ddmmyyyy: string; yyyymmdd: string } {
 }
 
 function buildCustomerRef(row: BulkExportRow, index: number, yyyymmdd: string): string {
+  const seqNum =
+    row.customerRefSeq && row.customerRefSeq > 0 ? row.customerRefSeq : index + 1;
+  const seq = String(seqNum).padStart(4, '0');
+  const maxCompanyLen = Math.min(7, Math.max(2, 20 - yyyymmdd.length - seq.length));
   const company = (row.companyCode || 'INDFURN')
     .replace(/[^a-zA-Z0-9]/g, '')
     .toUpperCase()
-    .slice(0, 10);
-  const seq = String(index + 1).padStart(2, '0');
+    .slice(0, maxCompanyLen);
   return `${company}${yyyymmdd}${seq}`.slice(0, 20);
 }
 
@@ -81,6 +84,16 @@ function cleanOptionalAxisValue(val: string | null | undefined): string {
 function cleanAxisAccountNumber(val: string | null | undefined): string {
   const noSpaces = String(val || '').replace(/\s+/g, '').trim();
   return cleanOptionalAxisValue(noSpaces);
+}
+
+/**
+ * Normalize Column 1 Debit Account Number without running optional-text placeholder
+ * stripping, ensuring configured corporate debit account strings always export verbatim as text.
+ */
+function cleanDebitAccountNumber(val: string | null | undefined): string {
+  return String(val || '')
+    .replace(/[\s\u200B-\u200D\uFEFF-]+/g, '')
+    .trim();
 }
 
 function buildBeneficiaryCode(partyName: string): string {
@@ -154,7 +167,7 @@ async function buildWithinAxisBankWorkbook(rows: BulkExportRow[]): Promise<Buffe
 
   rows.forEach((item, index) => {
     const amount = Math.round((Number(item.netPayable) || 0) * 100) / 100;
-    const debitAccount = cleanAxisAccountNumber(item.sourceBankDebitAccount);
+    const debitAccount = cleanDebitAccountNumber(item.sourceBankDebitAccount);
     const beneficiaryAccount = cleanAxisAccountNumber(item.accountNumber);
     const beneficiaryName =
       cleanOptionalAxisValue(item.beneficiaryName) ||
@@ -163,7 +176,7 @@ async function buildWithinAxisBankWorkbook(rows: BulkExportRow[]): Promise<Buffe
     const customerRef = buildCustomerRef(item, index, yyyymmdd);
 
     const addedRow = sheet.addRow({
-      debitAccount: debitAccount || undefined,
+      debitAccount,
       amount,
       currency: 'INR',
       beneficiaryName: beneficiaryName || undefined,
@@ -234,7 +247,7 @@ async function buildAcrossAllBanksWorkbook(rows: BulkExportRow[]): Promise<Buffe
 
   rows.forEach((item, index) => {
     const amount = Math.round((Number(item.netPayable) || 0) * 100) / 100;
-    const debitAccount = cleanAxisAccountNumber(item.sourceBankDebitAccount);
+    const debitAccount = cleanDebitAccountNumber(item.sourceBankDebitAccount);
     const beneficiaryAccount = cleanAxisAccountNumber(item.accountNumber);
     const ifscCode = cleanOptionalAxisValue(item.ifscCode).toUpperCase();
     const beneficiaryName =
@@ -244,7 +257,7 @@ async function buildAcrossAllBanksWorkbook(rows: BulkExportRow[]): Promise<Buffe
     const invoiceNumber = cleanOptionalAxisValue(item.invoiceRef) || undefined;
 
     const addedRow = sheet.addRow({
-      debitAccount: debitAccount || undefined,
+      debitAccount,
       amount,
       currency: 'INR',
       beneficiaryName: beneficiaryName || undefined,
@@ -301,11 +314,14 @@ export const axisBankAdapter: BankTemplateAdapter = {
 };
 
 function buildSalaryCustomerRef(row: BulkExportRow, index: number, yyyymmdd: string): string {
+  const seqNum =
+    row.customerRefSeq && row.customerRefSeq > 0 ? row.customerRefSeq : index + 1;
+  const seq = String(seqNum).padStart(4, '0');
+  const maxCompanyLen = Math.min(4, Math.max(2, 20 - 3 - yyyymmdd.length - seq.length));
   const company = (row.companyCode || 'INDFURN')
     .replace(/[^a-zA-Z0-9]/g, '')
     .toUpperCase()
-    .slice(0, 7);
-  const seq = String(index + 1).padStart(2, '0');
+    .slice(0, maxCompanyLen);
   return `${company}SAL${yyyymmdd}${seq}`.slice(0, 20);
 }
 
@@ -351,7 +367,7 @@ export async function buildSalarySameBankWorkbook(rows: BulkExportRow[]): Promis
 
   rows.forEach((item, index) => {
     const amount = Math.round((Number(item.netPayable) || 0) * 100) / 100;
-    const debitAccount = cleanAxisAccountNumber(item.sourceBankDebitAccount);
+    const debitAccount = cleanDebitAccountNumber(item.sourceBankDebitAccount);
     const beneficiaryAccount = cleanAxisAccountNumber(item.accountNumber);
     const customerRef = buildSalaryCustomerRef(item, index, yyyymmdd);
     const beneficiaryName =
@@ -360,7 +376,7 @@ export async function buildSalarySameBankWorkbook(rows: BulkExportRow[]): Promis
     const beneficiaryCode = buildBeneficiaryCode(item.partyName || item.beneficiaryName);
 
     const addedRow = sheet.addRow({
-      debitAccount: debitAccount || undefined,
+      debitAccount,
       amount,
       currency: 'INR',
       beneficiaryAccount: beneficiaryAccount || undefined,
@@ -431,7 +447,7 @@ export async function buildSalaryOtherBankWorkbook(rows: BulkExportRow[]): Promi
 
   rows.forEach((item, index) => {
     const amount = Math.round((Number(item.netPayable) || 0) * 100) / 100;
-    const debitAccount = cleanAxisAccountNumber(item.sourceBankDebitAccount);
+    const debitAccount = cleanDebitAccountNumber(item.sourceBankDebitAccount);
     const beneficiaryAccount = cleanAxisAccountNumber(item.accountNumber);
     const ifscCode = cleanOptionalAxisValue(item.ifscCode).toUpperCase();
     const customerRef = buildSalaryCustomerRef(item, index, yyyymmdd);
@@ -441,7 +457,7 @@ export async function buildSalaryOtherBankWorkbook(rows: BulkExportRow[]): Promi
     const beneficiaryCode = buildBeneficiaryCode(item.partyName || item.beneficiaryName);
 
     const addedRow = sheet.addRow({
-      debitAccount: debitAccount || undefined,
+      debitAccount,
       amount,
       currency: 'INR',
       beneficiaryName: beneficiaryName || undefined,

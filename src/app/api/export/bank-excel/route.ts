@@ -98,7 +98,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const fullDebitAccount = (bank.full_debit_account_number || '').trim();
+    const fullDebitAccount = (bank.full_debit_account_number || '')
+      .replace(/[\s\u200B-\u200D\uFEFF-]+/g, '')
+      .trim()
+      .toUpperCase();
+
+    if (!fullDebitAccount) {
+      return NextResponse.json(
+        {
+          error: `Corporate Debit Account Number is not set for ${bankShortCode}. Please save it in Export Modal or Manage Banks before downloading.`,
+        },
+        { status: 400 }
+      );
+    }
 
     // Query APPROVED electronic transfer items (NEFT_RTGS or IMPS) scoped strictly to activeCompany and selected bank
     const { data: items, error: itemsError } = await supabase
@@ -188,6 +200,29 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Reserve strictly increasing monotonic Customer Reference numbers only after all validations pass
+    const { data: seqData, error: seqError } = await db.rpc(
+      'reserve_bank_export_sequence',
+      {
+        p_company_id: activeCompany.id,
+        p_count: targetRows.length,
+      }
+    );
+
+    const startSeq = Number(seqData);
+    if (seqError || !Number.isFinite(startSeq) || startSeq < 1) {
+      const msg = (seqError?.message || '').toLowerCase();
+      const friendlyError = msg.includes('reserve_bank_export_sequence')
+        ? 'Bank export sequence function is missing in database. Please run supabase/migrations/018_bank_export_sequence.sql in Supabase SQL Editor and retry.'
+        : seqError?.message || 'Failed to reserve monotonic Customer Reference numbers.';
+      return NextResponse.json({ error: friendlyError }, { status: 500 });
+    }
+
+    const sequencedRows: BulkExportRow[] = targetRows.map((row, idx) => ({
+      ...row,
+      customerRefSeq: startSeq + idx,
+    }));
+
     let workbookBuffer: Buffer;
     let filename: string;
 
@@ -205,8 +240,8 @@ export async function POST(req: NextRequest) {
     if (templateCategory === 'salary') {
       workbookBuffer =
         batchType === 'same_bank'
-          ? await buildSalarySameBankWorkbook(targetRows)
-          : await buildSalaryOtherBankWorkbook(targetRows);
+          ? await buildSalarySameBankWorkbook(sequencedRows)
+          : await buildSalaryOtherBankWorkbook(sequencedRows);
 
       const todayYYYYMMDD = `${istYear}${istMonth}${istDay}`;
       const salaryBatchLabel =
@@ -216,8 +251,8 @@ export async function POST(req: NextRequest) {
       const adapter = getBankTemplateAdapter(bankShortCode, bankIfscPrefix);
       workbookBuffer =
         batchType === 'same_bank'
-          ? await adapter.buildSameBankWorkbook(targetRows)
-          : await adapter.buildOtherBankWorkbook(targetRows);
+          ? await adapter.buildSameBankWorkbook(sequencedRows)
+          : await adapter.buildOtherBankWorkbook(sequencedRows);
 
       const todayStr = `${istYear}-${istMonth}-${istDay}`;
       const batchLabel = batchType === 'same_bank' ? 'SAME_BANK' : 'OTHER_BANK';
