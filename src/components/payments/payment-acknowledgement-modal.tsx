@@ -514,11 +514,9 @@ export function PaymentAcknowledgementModal({
   const isPlaceholderInvoice =
     !rawInvoiceRef ||
     ['na', 'n/a', '-', 'none'].includes(rawInvoiceRef.toLowerCase());
-  const cleanInvoiceRef = isPlaceholderInvoice ? '' : rawInvoiceRef;
-  const cleanRemarks = (payment.remarks || '').trim();
 
   const referenceId = '0';
-  const remarkText = cleanInvoiceRef || cleanRemarks || '-';
+  const remarkText = isPlaceholderInvoice ? '-' : rawInvoiceRef;
 
   const settlementRef = isCheque
     ? payment.cheque_number || '—'
