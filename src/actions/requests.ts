@@ -7,6 +7,8 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { getCurrentUserContext } from '@/lib/auth';
 import { validateDocumentMagicBytes } from '@/lib/file-validation';
 import { sendPushToUsers } from '@/lib/push';
+import { resolveActionNotifications } from '@/lib/notifications-server';
+import { ensureSavedPaymentPurpose } from '@/lib/purposes-server';
 import { formatINR } from '@/lib/format';
 import type { ActionResult, NotificationEvent, PaymentItem, PaymentRequest } from '@/types/database';
 
@@ -333,6 +335,12 @@ export async function createPaymentRequest(
     };
   }
 
+  await ensureSavedPaymentPurpose({
+    companyId: activeCompany.id,
+    userId: user.id,
+    label: parsed.data.purpose,
+  });
+
   const preparerIds = await getActiveRoleRecipientsForCompany({
     companyId: activeCompany.id,
     targetRole: 'PREPARER',
@@ -356,6 +364,7 @@ export async function createPaymentRequest(
   });
 
   revalidatePath('/requests');
+  revalidatePath('/payments');
   revalidatePath('/', 'layout');
   return { success: true, data: created as PaymentRequest };
 }
@@ -535,6 +544,18 @@ export async function submitRequestToWorkflow(
     };
   }
 
+  await ensureSavedPaymentPurpose({
+    companyId: existingReq.company_id,
+    userId: user.id,
+    label: d.purpose,
+  });
+
+  await resolveActionNotifications({
+    companyId: activeCompany.id,
+    eventTypes: ['PAYMENT_REQUEST_CREATED'],
+    paymentRequestIds: [existingReq.id],
+  });
+
   // 5. Explicit audit log entry tying request -> payment item conversion
   try {
     const db = process.env.SUPABASE_SERVICE_ROLE_KEY ? createAdminClient() : supabase;
@@ -689,6 +710,12 @@ export async function declinePaymentRequest(input: {
     };
   }
 
+  await resolveActionNotifications({
+    companyId: activeCompany.id,
+    eventTypes: ['PAYMENT_REQUEST_CREATED'],
+    paymentRequestIds: [existingReq.id],
+  });
+
   const vendorObj = (existingReq as { vendor?: { party_name?: string; name?: string } | null }).vendor;
   const vendorName =
     vendorObj?.party_name || vendorObj?.name || existingReq.unlisted_vendor_name || 'Vendor';
@@ -784,6 +811,12 @@ export async function cancelPaymentRequest(input: {
       error: updateError?.message || 'Failed to cancel payment request.',
     };
   }
+
+  await resolveActionNotifications({
+    companyId: activeCompany.id,
+    eventTypes: ['PAYMENT_REQUEST_CREATED'],
+    paymentRequestIds: [existingReq.id],
+  });
 
   revalidatePath('/requests');
   revalidatePath('/', 'layout');

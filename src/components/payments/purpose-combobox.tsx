@@ -233,7 +233,7 @@ export function PurposeCombobox({
                     />
                     <span className="truncate">{item.label}</span>
                   </span>
-                  {!item.isBuiltIn && (
+                  {!item.isBuiltIn && !String(item.id).startsWith('temp-') && (
                     <button
                       type="button"
                       onClick={(e) => handleDeleteOption(e, item)}
@@ -259,15 +259,20 @@ export function PurposeCombobox({
               type="button"
               onClick={handleAddNew}
               disabled={isAdding}
-              className="w-full px-3 py-2.5 text-left text-xs font-semibold text-[#7F1D1D] bg-rose-50/50 hover:bg-rose-50 flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
+              className="w-full px-3 py-2.5 text-left text-xs font-semibold text-[#7F1D1D] bg-rose-50/50 hover:bg-rose-50 flex items-start gap-2 transition-colors cursor-pointer disabled:opacity-50"
             >
               {isAdding ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 mt-0.5" />
               ) : (
-                <Plus className="w-3.5 h-3.5 shrink-0" />
+                <Plus className="w-3.5 h-3.5 shrink-0 mt-0.5" />
               )}
-              <span className="truncate">
-                Add &ldquo;{cleanTyped}&rdquo; to saved list
+              <span className="min-w-0 flex flex-col">
+                <span className="truncate">
+                  Add &ldquo;{cleanTyped}&rdquo; to saved list
+                </span>
+                <span className="text-[10px] font-normal text-slate-500">
+                  Or just create the sheet — it will auto-save automatically
+                </span>
               </span>
             </button>
           )}

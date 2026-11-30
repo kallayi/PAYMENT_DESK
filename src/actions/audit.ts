@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getCurrentUserContext } from '@/lib/auth';
+import { resolveActionNotifications } from '@/lib/notifications-server';
 import type { ActionResult, AuditStatus, PaymentBatch, PaymentItem } from '@/types/database';
 
 const auditBatchSchema = z.object({
@@ -164,6 +165,20 @@ export async function auditPaymentBatch(input: {
   revalidatePath('/history');
   revalidatePath('/print');
 
+  const auditedItemIds = updatedItems.map((item) => item.id).filter(Boolean);
+  await Promise.all([
+    resolveActionNotifications({
+      companyId: activeCompany.id,
+      eventTypes: ['BATCH_SETTLED'],
+      paymentItemIds: auditedItemIds,
+    }),
+    resolveActionNotifications({
+      companyId: activeCompany.id,
+      eventTypes: ['BATCH_SETTLED'],
+      actionUrlContains: `batch=${batchId}`,
+    }),
+  ]);
+
   return {
     success: true,
     data: {
@@ -303,6 +318,22 @@ export async function auditSinglePayment(input: {
   revalidatePath('/audit');
   revalidatePath('/history');
   revalidatePath('/print');
+
+  const auditedItemIds = [paymentId];
+  await Promise.all([
+    resolveActionNotifications({
+      companyId: activeCompany.id,
+      eventTypes: ['BATCH_SETTLED'],
+      paymentItemIds: auditedItemIds,
+    }),
+    existing.batch_id && syncedBatch?.audit_status === 'AUDITED'
+      ? resolveActionNotifications({
+          companyId: activeCompany.id,
+          eventTypes: ['BATCH_SETTLED'],
+          actionUrlContains: `batch=${existing.batch_id}`,
+        })
+      : Promise.resolve(),
+  ]);
 
   return {
     success: true,

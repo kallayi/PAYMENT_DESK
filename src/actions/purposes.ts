@@ -4,19 +4,20 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { createClient } from '@/lib/supabase/server';
 import { getCurrentUserContext } from '@/lib/auth';
+import { ensureSavedPaymentPurpose } from '@/lib/purposes-server';
 import type { ActionResult, PaymentPurpose } from '@/types/database';
 
 const uuidSchema = z.string().uuid('Valid ID is required.');
 
 /**
  * Add a payment purpose label for the active company workspace.
- * Strictly requires an active PREPARER or Admin user.
+ * Allows active PREPARER, VERIFIER, APPROVER, or Admin users within their assigned company.
  * Deduplicates case-insensitively inside the active company.
  */
 export async function addPaymentPurpose(
   label: string
 ): Promise<ActionResult<PaymentPurpose>> {
-  const cleanLabel = (label || '').trim();
+  const cleanLabel = (label || '').replace(/\s+/g, ' ').trim();
   if (!cleanLabel) {
     return { success: false, error: 'Purpose label cannot be empty.' };
   }
@@ -24,67 +25,45 @@ export async function addPaymentPurpose(
     return { success: false, error: 'Purpose label must be 80 characters or less.' };
   }
 
-  const supabase = await createClient();
-  const { user, profile, activeCompany } = await getCurrentUserContext();
+  const { user, profile, activeCompany, allowedCompanies } =
+    await getCurrentUserContext();
 
   if (!user || !profile || !profile.is_active) {
     return { success: false, error: 'Unauthorized. Please sign in.' };
   }
 
-  if (profile.role !== 'PREPARER' && !profile.is_admin) {
+  if (
+    profile.role !== 'PREPARER' &&
+    profile.role !== 'VERIFIER' &&
+    profile.role !== 'APPROVER' &&
+    !profile.is_admin
+  ) {
     return {
       success: false,
-      error: 'Access denied: Only Accounts Preparers or Administrators can manage purposes.',
+      error: 'Access denied: You do not have permission to save payment purposes.',
     };
   }
 
-  if (!activeCompany) {
+  if (!activeCompany || !allowedCompanies.some((c) => c.id === activeCompany.id)) {
     return { success: false, error: 'Active company workspace could not be determined.' };
   }
 
-  // Check case-insensitive existence in the active company
-  const { data: existingList } = await supabase
-    .from('payment_purposes')
-    .select('*')
-    .eq('company_id', activeCompany.id)
-    .ilike('label', cleanLabel)
-    .limit(1);
+  const saved = await ensureSavedPaymentPurpose({
+    companyId: activeCompany.id,
+    userId: user.id,
+    label: cleanLabel,
+  });
 
-  if (existingList && existingList.length > 0) {
-    return { success: true, data: existingList[0] as PaymentPurpose };
-  }
-
-  const { data: inserted, error: insertError } = await supabase
-    .from('payment_purposes')
-    .insert({
-      company_id: activeCompany.id,
-      label: cleanLabel,
-      created_by: user.id,
-    })
-    .select('*')
-    .single();
-
-  if (insertError) {
-    // Handle concurrent insert race via unique index cleanly
-    const { data: retryExisting } = await supabase
-      .from('payment_purposes')
-      .select('*')
-      .eq('company_id', activeCompany.id)
-      .ilike('label', cleanLabel)
-      .limit(1);
-
-    if (retryExisting && retryExisting.length > 0) {
-      return { success: true, data: retryExisting[0] as PaymentPurpose };
-    }
-
+  if (!saved) {
     return {
       success: false,
-      error: insertError.message || 'Failed to save purpose.',
+      error: 'Failed to save purpose.',
     };
   }
 
   revalidatePath('/payments');
-  return { success: true, data: inserted as PaymentPurpose };
+  revalidatePath('/requests');
+  return { success: true, data: saved };
 }
 
 /**
@@ -131,5 +110,6 @@ export async function deletePaymentPurpose(
   }
 
   revalidatePath('/payments');
+  revalidatePath('/requests');
   return { success: true, data: undefined };
 }

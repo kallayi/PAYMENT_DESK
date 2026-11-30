@@ -451,8 +451,11 @@ export function NotificationBell({
   const { isSecureContext, pushSupported, isPushEnabled, setIsPushEnabled } = usePushStatus();
   const [isTogglingPush, setIsTogglingPush] = React.useState<boolean>(false);
   const [isSoundMuted, setIsSoundMuted] = React.useState<boolean>(false);
+  const [viewFilter, setViewFilter] = React.useState<'unread' | 'all'>('unread');
 
   const containerRef = React.useRef<HTMLDivElement | null>(null);
+  const notificationsRef = React.useRef<Notification[]>(initialNotifications);
+  const unreadCountRef = React.useRef<number>(initialUnreadCount);
 
   React.useEffect(() => {
     setIsSoundMuted(isAlertSoundMuted());
@@ -462,6 +465,22 @@ export function NotificationBell({
     setNotifications(initialNotifications);
     setUnreadCount(initialUnreadCount);
   }, [initialNotifications, initialUnreadCount]);
+
+  React.useEffect(() => {
+    notificationsRef.current = notifications;
+  }, [notifications]);
+
+  React.useEffect(() => {
+    unreadCountRef.current = unreadCount;
+  }, [unreadCount]);
+
+  const visibleNotifications = React.useMemo(
+    () =>
+      viewFilter === 'unread'
+        ? notifications.filter((n) => !n.is_read)
+        : notifications,
+    [notifications, viewFilter]
+  );
 
   // Keep PWA app icon badge synchronized with live unread count
   React.useEffect(() => {
@@ -479,7 +498,7 @@ export function NotificationBell({
     }
   }, [unreadCount]);
 
-  // Lightweight Supabase Realtime subscription for live unread updates
+  // Lightweight Supabase Realtime subscription for live unread inserts & auto-resolutions
   React.useEffect(() => {
     const supabase = createClient();
     const channel = supabase
@@ -495,13 +514,63 @@ export function NotificationBell({
         (payload) => {
           const newNotif = payload.new as Notification;
           if (!newNotif?.id) return;
-          setNotifications((prev) => [newNotif, ...prev].slice(0, 25));
-          setUnreadCount((prev) => prev + 1);
-          playNotificationAlertSound(getNotificationAlertPriority(newNotif.event_type));
-          toast.info(newNotif.title, { description: newNotif.body });
+          const alreadyExists = notificationsRef.current.some((n) => n.id === newNotif.id);
+          if (!alreadyExists) {
+            setNotifications((prev) => [newNotif, ...prev].slice(0, 25));
+            if (!newNotif.is_read) {
+              setUnreadCount((prev) => prev + 1);
+            }
+            playNotificationAlertSound(getNotificationAlertPriority(newNotif.event_type));
+            toast.info(newNotif.title, { description: newNotif.body });
+          }
           startTransition(() => {
             router.refresh();
           });
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'notifications',
+          filter: `recipient_user_id=eq.${userId}`,
+        },
+        (payload) => {
+          const updatedNotif = payload.new as Notification;
+          const oldNotif = payload.old as Partial<Notification> | undefined;
+          if (!updatedNotif?.id) return;
+
+          const prevItem = notificationsRef.current.find((n) => n.id === updatedNotif.id);
+          const wasUnreadLocally = prevItem
+            ? !prevItem.is_read
+            : oldNotif?.is_read !== true;
+
+          let nextUnreadEstimate = unreadCountRef.current;
+          if (updatedNotif.is_read && wasUnreadLocally) {
+            nextUnreadEstimate = Math.max(0, nextUnreadEstimate - 1);
+            setUnreadCount((prev) => Math.max(0, prev - 1));
+          } else if (!updatedNotif.is_read && prevItem?.is_read) {
+            nextUnreadEstimate = nextUnreadEstimate + 1;
+            setUnreadCount((prev) => prev + 1);
+          }
+
+          setNotifications((prev) =>
+            prev.map((n) => (n.id === updatedNotif.id ? { ...n, ...updatedNotif } : n))
+          );
+
+          if (
+            updatedNotif.is_read &&
+            typeof navigator !== 'undefined' &&
+            navigator.serviceWorker?.controller
+          ) {
+            navigator.serviceWorker.controller.postMessage({
+              type: 'CLOSE_RESOLVED_NOTIFICATIONS',
+              paymentItemId: updatedNotif.payment_item_id || null,
+              paymentRequestId: updatedNotif.payment_request_id || null,
+              clearAll: nextUnreadEstimate === 0,
+            });
+          }
         }
       )
       .subscribe();
@@ -695,6 +764,32 @@ export function NotificationBell({
             </div>
           </div>
 
+          {/* Unread / All View Filter Switcher */}
+          <div className="px-4 py-1.5 border-b border-slate-200 bg-white flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setViewFilter('unread')}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold tabular-nums transition-colors cursor-pointer ${
+                viewFilter === 'unread'
+                  ? 'bg-[#7F1D1D] text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              Unread ({unreadCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewFilter('all')}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold tabular-nums transition-colors cursor-pointer ${
+                viewFilter === 'all'
+                  ? 'bg-[#7F1D1D] text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              All ({notifications.length})
+            </button>
+          </div>
+
           {/* Push Opt-in Strip */}
           {!isSecureContext ? (
             <div className="px-4 py-2 border-b border-slate-100 bg-amber-50/50 text-[11px] text-amber-800">
@@ -730,16 +825,22 @@ export function NotificationBell({
 
           {/* Notifications List */}
           <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
-            {notifications.length === 0 ? (
+            {visibleNotifications.length === 0 ? (
               <div className="p-8 text-center">
                 <Bell className="w-7 h-7 text-slate-300 mx-auto mb-1.5" />
-                <p className="text-xs font-semibold text-slate-700">All caught up</p>
+                <p className="text-xs font-semibold text-slate-700">
+                  {viewFilter === 'unread'
+                    ? 'All caught up — no pending alerts'
+                    : 'All caught up'}
+                </p>
                 <p className="text-[11px] text-slate-400 mt-0.5">
-                  Workflow alerts for submissions, verifications, and approvals appear here.
+                  {viewFilter === 'unread'
+                    ? 'Resolved tasks clear automatically. Tap All above to view history.'
+                    : 'Workflow alerts for submissions, verifications, and approvals appear here.'}
                 </p>
               </div>
             ) : (
-              notifications.map((item) => {
+              visibleNotifications.map((item) => {
                 const notifCompany = item.company_id ? companyById.get(item.company_id) : undefined;
                 const isVinmoreCompany = notifCompany?.code?.toUpperCase() === 'VINMORE';
 

@@ -469,6 +469,27 @@ export function PaymentRequestsWorkspace({
     }
   }
 
+  const appendLocalPurposeIfMissing = (label: string, companyId = '') => {
+    const clean = label.replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    setPurposes((prev) => {
+      const exists = prev.some(
+        (p) => p.label.trim().toLowerCase() === clean.toLowerCase()
+      );
+      if (exists) return prev;
+      return [
+        ...prev,
+        {
+          id: `temp-${Date.now()}`,
+          company_id: companyId,
+          label: clean,
+          created_by: currentUserId || null,
+          created_at: new Date().toISOString(),
+        },
+      ];
+    });
+  };
+
   async function handleCreateRequestSubmit(e: React.FormEvent) {
     e.preventDefault();
     const parsedAmt = parseFloat(newAmount);
@@ -515,6 +536,7 @@ export function PaymentRequestsWorkspace({
       setRequests((prev) => [res.data, ...prev]);
       setActiveTab('PENDING');
       setIsNewModalOpen(false);
+      appendLocalPurposeIfMissing(res.data.purpose || newPurpose, res.data.company_id || '');
       toast.success('Payment request sent to Accounts Preparer.');
       refreshServerState();
     } catch {
@@ -630,6 +652,10 @@ export function PaymentRequestsWorkspace({
         prev.map((r) => (r.id === reviewingRequest.id ? res.data.request : r))
       );
       setReviewingRequest(null);
+      appendLocalPurposeIfMissing(
+        res.data.payment?.purpose || subPurpose,
+        res.data.payment?.company_id || ''
+      );
       toast.success('Submitted straight to Verifier workflow!');
       refreshServerState();
     } catch {

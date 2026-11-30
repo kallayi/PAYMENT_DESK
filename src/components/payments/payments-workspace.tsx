@@ -34,8 +34,24 @@ import { ManageBanksModal } from '@/components/payments/manage-banks-modal';
 import { BankExcelExportModal } from '@/components/payments/bank-excel-export-modal';
 import { PaymentStatusBadge, BankBadge, PaymentModeBadge } from '@/components/payments/payment-status-badge';
 import { PaymentUrlSync, usePaymentHighlight } from '@/components/layout/payment-url-sync';
-import { deleteDraftPayment, notifyApproverBankBatchReady, submitPayment } from '@/actions/payments';
+import {
+  deleteDraftPayment,
+  notifyApproverBankBatchReady,
+  sendManualWorkflowAlert,
+  submitPayment,
+} from '@/actions/payments';
 import { getSignedFileUrl } from '@/actions/storage';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { formatHumanDate, formatShortDate, formatINR, getTodayISTDateString, toISTDateIso } from '@/lib/format';
 import type {
   Company,
@@ -72,6 +88,8 @@ type PreparerTab =
   | 'APPROVED'
   | 'PAID'
   | 'REJECTED';
+
+type ManualAlertStage = 'VERIFIER' | 'APPROVER_APPROVAL' | 'APPROVER_BANK_OTP';
 
 function isOverdue(dueDateStr: string, status: PaymentStatus): boolean {
   if (['PAID', 'REJECTED', 'CANCELLED'].includes(status)) return false;
@@ -436,18 +454,112 @@ export function PaymentsWorkspace({
     }
   };
 
-  // Tab live counts
-  const draftCount = payments.filter((p) => p.status === 'DRAFT').length;
-  const pendingVerificationCount = payments.filter(
+  // Tab live counts & totals
+  const pendingVerificationItems = payments.filter(
     (p) => p.status === 'PENDING_VERIFICATION'
-  ).length;
-  const pendingApprovalCount = payments.filter(
+  );
+  const pendingApprovalItems = payments.filter(
     (p) => p.status === 'PENDING_APPROVAL' || p.status === 'ON_HOLD'
-  ).length;
+  );
+  const draftCount = payments.filter((p) => p.status === 'DRAFT').length;
+  const pendingVerificationCount = pendingVerificationItems.length;
+  const pendingVerificationTotal = pendingVerificationItems.reduce(
+    (sum, p) => sum + Number(p.net_payable || 0),
+    0
+  );
+  const pendingApprovalCount = pendingApprovalItems.length;
+  const pendingApprovalTotal = pendingApprovalItems.reduce(
+    (sum, p) => sum + Number(p.net_payable || 0),
+    0
+  );
   const holdCount = payments.filter((p) => p.status === 'ON_HOLD').length;
-  const approvedCount = payments.filter((p) => p.status === 'APPROVED').length;
+  const approvedCount = approvedItemsList.length;
+  const approvedAllTotal = approvedItemsList.reduce(
+    (sum, p) => sum + Number(p.net_payable || 0),
+    0
+  );
   const paidCount = payments.filter((p) => p.status === 'PAID').length;
   const rejectedCount = payments.filter((p) => p.status === 'REJECTED').length;
+
+  // Manual Team Alert Dialog State
+  const [isAlertModalOpen, setIsAlertModalOpen] = React.useState<boolean>(false);
+  const [alertStage, setAlertStage] = React.useState<ManualAlertStage>('VERIFIER');
+  const [alertCustomNote, setAlertCustomNote] = React.useState<string>('');
+  const [isSendingManualAlert, setIsSendingManualAlert] = React.useState<boolean>(false);
+
+  const otpAlertItems =
+    activeTab === 'APPROVED' && selectedApprovedIds.size > 0
+      ? approvedItemsList.filter((p) => selectedApprovedIds.has(p.id))
+      : approvedItemsList;
+  const otpAlertTotal =
+    activeTab === 'APPROVED' && selectedApprovedIds.size > 0
+      ? otpAlertItems.reduce((sum, p) => sum + Number(p.net_payable || 0), 0)
+      : approvedAllTotal;
+
+  const openManualAlertModal = (preferredStage?: ManualAlertStage) => {
+    let defaultStage: ManualAlertStage = 'VERIFIER';
+    if (preferredStage) {
+      defaultStage = preferredStage;
+    } else if (activeTab === 'PENDING_VERIFICATION') {
+      defaultStage = 'VERIFIER';
+    } else if (activeTab === 'PENDING_APPROVAL') {
+      defaultStage = 'APPROVER_APPROVAL';
+    } else if (activeTab === 'APPROVED') {
+      defaultStage = 'APPROVER_BANK_OTP';
+    } else if (pendingVerificationCount > 0) {
+      defaultStage = 'VERIFIER';
+    } else if (pendingApprovalCount > 0) {
+      defaultStage = 'APPROVER_APPROVAL';
+    } else if (approvedCount > 0) {
+      defaultStage = 'APPROVER_BANK_OTP';
+    }
+    setAlertStage(defaultStage);
+    setAlertCustomNote('');
+    setIsAlertModalOpen(true);
+  };
+
+  const selectedStageCount =
+    alertStage === 'VERIFIER'
+      ? pendingVerificationCount
+      : alertStage === 'APPROVER_APPROVAL'
+        ? pendingApprovalCount
+        : otpAlertItems.length;
+
+  const handleSendManualAlert = async () => {
+    if (isSendingManualAlert || selectedStageCount === 0) return;
+    setIsSendingManualAlert(true);
+    try {
+      const paymentIds =
+        alertStage === 'APPROVER_BANK_OTP' &&
+        activeTab === 'APPROVED' &&
+        selectedApprovedIds.size > 0
+          ? otpAlertItems.map((p) => p.id)
+          : undefined;
+
+      const res = await sendManualWorkflowAlert({
+        targetStage: alertStage,
+        paymentIds,
+        customNote: alertCustomNote.trim() || null,
+      });
+
+      if (!res.success) {
+        toast.error(res.error);
+        return;
+      }
+
+      const targetLabel = alertStage === 'VERIFIER' ? 'Verifier' : 'Approver';
+      const s = res.data.itemCount === 1 ? '' : 's';
+      toast.success(
+        `Alert sent to ${targetLabel} (${res.data.itemCount} bill${s})`
+      );
+      setIsAlertModalOpen(false);
+      setAlertCustomNote('');
+    } catch {
+      toast.error('Failed to send team alert.');
+    } finally {
+      setIsSendingManualAlert(false);
+    }
+  };
 
   const tabs: Array<{ id: PreparerTab; label: string; count: number; badgeExtra?: React.ReactNode }> = [
     { id: 'DRAFT', label: 'Draft', count: draftCount },
@@ -499,6 +611,27 @@ export function PaymentsWorkspace({
     } else if (savedPayment.status === 'DRAFT') {
       setActiveTab('DRAFT');
     }
+
+    const cleanPurpose = (savedPayment.purpose || '').replace(/\s+/g, ' ').trim();
+    if (cleanPurpose) {
+      setPurposes((prev) => {
+        const exists = prev.some(
+          (p) => p.label.trim().toLowerCase() === cleanPurpose.toLowerCase()
+        );
+        if (exists) return prev;
+        return [
+          ...prev,
+          {
+            id: `temp-${Date.now()}`,
+            company_id: savedPayment.company_id || activeCompany?.id || '',
+            label: cleanPurpose,
+            created_by: savedPayment.created_by || null,
+            created_at: new Date().toISOString(),
+          },
+        ];
+      });
+    }
+
     refreshServerState();
   };
 
@@ -662,6 +795,15 @@ export function PaymentsWorkspace({
 
           <button
             type="button"
+            onClick={() => openManualAlertModal()}
+            className="min-h-[40px] sm:min-h-[36px] flex-1 sm:flex-initial px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-xs font-semibold text-amber-900 inline-flex items-center justify-center gap-1.5 transition-colors shadow-sm cursor-pointer"
+          >
+            <BellRing className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+            <span>Send Alert</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleOpenNewEntry}
             className="min-h-[40px] sm:min-h-[36px] flex-1 sm:flex-initial px-4 py-1.5 rounded-lg bg-brand hover:bg-brand-hover text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors shadow-sm cursor-pointer"
           >
@@ -734,6 +876,39 @@ export function PaymentsWorkspace({
               {pill.label}
             </button>
           ))}
+        </div>
+      )}
+
+      {/* CONTEXTUAL 1-CLICK NUDGE STRIPS FOR PENDING VERIFICATION & APPROVAL */}
+      {activeTab === 'PENDING_VERIFICATION' && pendingVerificationCount > 0 && (
+        <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-medium text-amber-900">
+            <strong>{pendingVerificationCount}</strong> bill{pendingVerificationCount === 1 ? '' : 's'} ({formatINR(pendingVerificationTotal)}) awaiting Senior Accountant verification.
+          </span>
+          <button
+            type="button"
+            onClick={() => openManualAlertModal('VERIFIER')}
+            className="min-h-[34px] px-3 py-1 rounded-lg border border-amber-300 bg-white hover:bg-amber-100 text-amber-900 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <BellRing className="w-3.5 h-3.5 text-amber-700" />
+            <span>Remind Verifier ({pendingVerificationCount})</span>
+          </button>
+        </div>
+      )}
+
+      {activeTab === 'PENDING_APPROVAL' && pendingApprovalCount > 0 && (
+        <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-medium text-amber-900">
+            <strong>{pendingApprovalCount}</strong> bill{pendingApprovalCount === 1 ? '' : 's'} ({formatINR(pendingApprovalTotal)}) waiting for Owner approval.
+          </span>
+          <button
+            type="button"
+            onClick={() => openManualAlertModal('APPROVER_APPROVAL')}
+            className="min-h-[34px] px-3 py-1 rounded-lg border border-amber-300 bg-white hover:bg-amber-100 text-amber-900 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <BellRing className="w-3.5 h-3.5 text-amber-700" />
+            <span>Remind Approver ({pendingApprovalCount})</span>
+          </button>
         </div>
       )}
 
@@ -1535,6 +1710,154 @@ export function PaymentsWorkspace({
           setIsBatchModalOpen(true);
         }}
       />
+
+      {/* MANUAL WORKFLOW TEAM ALERT DIALOG */}
+      <Dialog
+        open={isAlertModalOpen}
+        onOpenChange={(open) => {
+          if (!isSendingManualAlert) setIsAlertModalOpen(open);
+        }}
+      >
+        <DialogContent className="max-w-lg w-[calc(100vw-1rem)] sm:w-[calc(100vw-2rem)]">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <BellRing className="w-4 h-4 text-amber-700 shrink-0" />
+              <span>Send Workflow Team Alert</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Send an urgent in-app &amp; mobile push alert for pending bills in {companyCode}.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-1">
+            <div className="space-y-2">
+              {[
+                {
+                  id: 'VERIFIER' as const,
+                  title: 'Notify Verifier — Pending Verification',
+                  count: pendingVerificationCount,
+                  total: pendingVerificationTotal,
+                  hint: 'Notifies active Verifier(s) to check & forward bills',
+                },
+                {
+                  id: 'APPROVER_APPROVAL' as const,
+                  title: 'Notify Approver (Approval) — Pending Approval / Hold',
+                  count: pendingApprovalCount,
+                  total: pendingApprovalTotal,
+                  hint: 'Notifies active Approver(s) to review & approve verified bills',
+                },
+                {
+                  id: 'APPROVER_BANK_OTP' as const,
+                  title: 'Alert Approver (Bank OTP) — Ready to Pay',
+                  count: otpAlertItems.length,
+                  total: otpAlertTotal,
+                  hint:
+                    activeTab === 'APPROVED' && selectedApprovedIds.size > 0
+                      ? 'Alerting strictly for your checked Ready-to-Pay items'
+                      : 'Alerts Approver that Bank Excel batch is uploaded & ready for OTP',
+                },
+              ].map((option) => {
+                const isSelected = alertStage === option.id;
+                const s = option.count === 1 ? '' : 's';
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    disabled={isSendingManualAlert}
+                    onClick={() => setAlertStage(option.id)}
+                    className={`w-full text-left p-3 rounded-xl border transition-all cursor-pointer ${
+                      isSelected
+                        ? 'border-[#7F1D1D] bg-rose-50/60 shadow-xs'
+                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${
+                              isSelected
+                                ? 'border-[#7F1D1D] bg-[#7F1D1D]'
+                                : 'border-slate-300 bg-white'
+                            }`}
+                          >
+                            {isSelected && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
+                          </span>
+                          <span className="text-xs font-bold text-slate-900">
+                            {option.title}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 pl-5">{option.hint}</p>
+                      </div>
+                      <div className="text-right shrink-0 tabular-nums">
+                        <div
+                          className={`text-xs font-bold ${
+                            option.count > 0 ? 'text-slate-900' : 'text-slate-400'
+                          }`}
+                        >
+                          {option.count} bill{s}
+                        </div>
+                        <div className="text-[11px] font-semibold text-slate-600">
+                          {formatINR(option.total)}
+                        </div>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div>
+              <Label
+                htmlFor="manual-alert-note"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Short Note <span className="font-normal text-slate-400">(optional)</span>
+              </Label>
+              <Input
+                id="manual-alert-note"
+                type="text"
+                maxLength={140}
+                value={alertCustomNote}
+                onChange={(e) => setAlertCustomNote(e.target.value)}
+                disabled={isSendingManualAlert}
+                placeholder="e.g. Urgent — supplier waiting / Uploaded to Axis Neo, please enter OTP"
+                className="w-full min-h-[40px] text-xs"
+              />
+            </div>
+          </div>
+
+          <DialogFooter className="flex-col-reverse sm:flex-row sm:justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setIsAlertModalOpen(false)}
+              disabled={isSendingManualAlert}
+              className="min-h-[38px] cursor-pointer"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              onClick={handleSendManualAlert}
+              disabled={isSendingManualAlert || selectedStageCount === 0}
+              className="min-h-[38px] px-4 bg-[#7F1D1D] hover:bg-[#991B1B] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              {isSendingManualAlert ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Sending Alert...</span>
+                </>
+              ) : (
+                <>
+                  <BellRing className="w-3.5 h-3.5" />
+                  <span>Send Urgent Alert</span>
+                </>
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

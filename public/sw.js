@@ -1,8 +1,8 @@
-// Payment Desk Lightweight PWA Service Worker (v8 — custom-branded urgent/normal alerts & badging)
+// Payment Desk Lightweight PWA Service Worker (v9 — resolved alert cleanup + badging)
 // No aggressive HTML caching (preserves Next.js SSR & auth isolation).
 // Handles Web Push workflow notifications and deep-link navigation.
 
-const CACHE_NAME = 'payment-desk-static-v8';
+const CACHE_NAME = 'payment-desk-static-v9';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -170,5 +170,47 @@ self.addEventListener('notificationclick', (event) => {
       }
       return undefined;
     })
+  );
+});
+
+// Auto-close OS notifications when resolved directly inside the app
+self.addEventListener('message', (event) => {
+  const data = event.data;
+  if (!data || data.type !== 'CLOSE_RESOLVED_NOTIFICATIONS') {
+    return;
+  }
+
+  event.waitUntil(
+    self.registration
+      .getNotifications()
+      .then((notifs) => {
+        for (const n of notifs) {
+          if (data.clearAll) {
+            n.close();
+            continue;
+          }
+          const targetUrl = String(
+            (n.data && (n.data.action_url || n.data.url)) || ''
+          );
+          const matchesItem =
+            data.paymentItemId && targetUrl.includes(String(data.paymentItemId));
+          const matchesRequest =
+            data.paymentRequestId &&
+            targetUrl.includes(String(data.paymentRequestId));
+          if (matchesItem || matchesRequest) {
+            n.close();
+          }
+        }
+
+        if (
+          data.clearAll &&
+          self.navigator &&
+          typeof self.navigator.clearAppBadge === 'function'
+        ) {
+          return Promise.resolve(self.navigator.clearAppBadge()).catch(() => { });
+        }
+        return undefined;
+      })
+      .catch(() => { })
   );
 });

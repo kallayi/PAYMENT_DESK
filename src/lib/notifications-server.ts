@@ -195,3 +195,62 @@ export async function dispatchWorkflowNotification(
     console.warn('[Notifications] Non-blocking dispatch failed:', err);
   }
 }
+
+/**
+ * Automatically marks pending workflow notifications as read when the underlying
+ * action is completed directly in the app without clicking the notification first.
+ * Non-blocking: logs warnings without ever failing parent financial transitions.
+ */
+export async function resolveActionNotifications(params: {
+  companyId: string;
+  eventTypes: NotificationEvent[];
+  paymentItemIds?: string[];
+  paymentRequestIds?: string[];
+  clearAllCompanyForEvents?: boolean;
+  actionUrlContains?: string;
+}): Promise<void> {
+  try {
+    if (
+      !process.env.SUPABASE_SERVICE_ROLE_KEY ||
+      !params.companyId ||
+      params.eventTypes.length === 0
+    ) {
+      return;
+    }
+
+    const admin = createAdminClient();
+    const cleanItemIds = Array.from(
+      new Set((params.paymentItemIds || []).filter(Boolean))
+    );
+    const cleanRequestIds = Array.from(
+      new Set((params.paymentRequestIds || []).filter(Boolean))
+    );
+    const urlFragment = (params.actionUrlContains || '').trim();
+
+    let query = admin
+      .from('notifications')
+      .update({ is_read: true })
+      .eq('company_id', params.companyId)
+      .eq('is_read', false)
+      .in('event_type', params.eventTypes);
+
+    if (cleanItemIds.length > 0) {
+      query = query.in('payment_item_id', cleanItemIds);
+    } else if (cleanRequestIds.length > 0) {
+      query = query.in('payment_request_id', cleanRequestIds);
+    } else if (urlFragment) {
+      query = query.ilike('action_url', `%${urlFragment}%`);
+    } else if (params.clearAllCompanyForEvents === true) {
+      // Clears all matching unread event_type rows for params.companyId
+    } else {
+      return;
+    }
+
+    const { error } = await query;
+    if (error) {
+      console.warn('[Notifications] Non-blocking resolution failed:', error.message);
+    }
+  } catch (err) {
+    console.warn('[Notifications] Non-blocking resolution failed:', err);
+  }
+}

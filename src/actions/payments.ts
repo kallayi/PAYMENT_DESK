@@ -16,9 +16,20 @@ import {
   type MarkPaidInput,
   type SettlePaymentBatchInput,
 } from '@/lib/validators';
-import type { ActionResult, AuditLog, Database, PaymentBatch, PaymentItem } from '@/types/database';
+import type {
+  ActionResult,
+  AuditLog,
+  Database,
+  NotificationEvent,
+  PaymentBatch,
+  PaymentItem,
+} from '@/types/database';
 import { getCurrentUserContext } from '@/lib/auth';
-import { dispatchWorkflowNotification } from '@/lib/notifications-server';
+import {
+  dispatchWorkflowNotification,
+  resolveActionNotifications,
+} from '@/lib/notifications-server';
+import { ensureSavedPaymentPurpose } from '@/lib/purposes-server';
 import { validateDocumentMagicBytes } from '@/lib/file-validation';
 import { sendPushToUsers } from '@/lib/push';
 import { formatINR, getCurrentISTInfo, getTodayISTDateString, round2 } from '@/lib/format';
@@ -26,34 +37,6 @@ import { formatINR, getCurrentISTInfo, getTodayISTDateString, round2 } from '@/l
 type PaymentItemUpdate = Database['public']['Tables']['payment_items']['Update'];
 
 const uuidSchema = z.string().uuid('Valid ID is required');
-
-async function ensureSavedPaymentPurpose(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  companyId: string,
-  userId: string,
-  purposeLabel: string
-): Promise<void> {
-  const cleanLabel = purposeLabel.trim().slice(0, 80);
-  if (!companyId || !cleanLabel) return;
-  try {
-    const { data: existing } = await supabase
-      .from('payment_purposes')
-      .select('id')
-      .eq('company_id', companyId)
-      .ilike('label', cleanLabel)
-      .limit(1);
-
-    if (existing && existing.length > 0) return;
-
-    await supabase.from('payment_purposes').insert({
-      company_id: companyId,
-      label: cleanLabel,
-      created_by: userId,
-    });
-  } catch {
-    // Non-blocking: never fail payment creation/update if purpose auto-save fails
-  }
-}
 
 async function syncReminderCompletionOnTransition(params: {
   companyId: string;
@@ -388,7 +371,11 @@ export async function createPayment(
     };
   }
 
-  await ensureSavedPaymentPurpose(supabase, company_id, user.id, purpose);
+  await ensureSavedPaymentPurpose({
+    companyId: company_id,
+    userId: user.id,
+    label: purpose,
+  });
 
   if (isDirectSubmit && company_id && verifiedReminderId) {
     await syncReminderCompletionOnTransition({
@@ -425,6 +412,7 @@ export async function createPayment(
   }
 
   revalidatePath('/payments');
+  revalidatePath('/requests');
   revalidatePath('/verify');
   revalidatePath('/approvals');
   revalidatePath('/tracker');
@@ -570,6 +558,14 @@ export async function updateDraftPayment(
     };
   }
 
+  if (targetStatus === 'PENDING_VERIFICATION' || targetStatus === 'PENDING_APPROVAL') {
+    await resolveActionNotifications({
+      companyId: updated.company_id || activeCompany.id,
+      eventTypes: ['REJECTED', 'HELD'],
+      paymentItemIds: [updated.id],
+    });
+  }
+
   if (targetStatus === 'PENDING_VERIFICATION' && updated.company_id) {
     const partyName =
       updated.vendor?.party_name || updated.vendor?.name || 'Vendor';
@@ -594,7 +590,11 @@ export async function updateDraftPayment(
     });
   }
 
-  await ensureSavedPaymentPurpose(supabase, activeCompany.id, user.id, purpose);
+  await ensureSavedPaymentPurpose({
+    companyId: activeCompany.id,
+    userId: user.id,
+    label: purpose,
+  });
 
   if (
     (targetStatus === 'PENDING_VERIFICATION' || targetStatus === 'PENDING_APPROVAL') &&
@@ -611,6 +611,7 @@ export async function updateDraftPayment(
   }
 
   revalidatePath('/payments');
+  revalidatePath('/requests');
   revalidatePath('/verify');
   revalidatePath('/approvals');
   revalidatePath('/tracker');
@@ -699,6 +700,12 @@ export async function submitPayment(
       error: updateError?.message || 'Failed to submit payment for verification.',
     };
   }
+
+  await resolveActionNotifications({
+    companyId: updated.company_id || activeCompany.id,
+    eventTypes: ['REJECTED', 'HELD'],
+    paymentItemIds: [updated.id],
+  });
 
   if (updated.company_id) {
     const partyName =
@@ -803,6 +810,11 @@ export async function verifyPayment(
   }
 
   if (updated.company_id) {
+    await resolveActionNotifications({
+      companyId: updated.company_id,
+      eventTypes: ['SUBMITTED_FOR_VERIFICATION'],
+      paymentItemIds: [updated.id],
+    });
     const partyName =
       updated.vendor?.party_name || updated.vendor?.name || 'Vendor';
     await dispatchWorkflowNotification({
@@ -901,6 +913,18 @@ export async function deleteDraftPayment(
     };
   }
 
+  await resolveActionNotifications({
+    companyId: existing.company_id || activeCompany.id,
+    eventTypes: [
+      'SUBMITTED_FOR_VERIFICATION',
+      'VERIFIED_FOR_APPROVAL',
+      'APPROVED',
+      'HELD',
+      'REJECTED',
+    ],
+    paymentItemIds: [existing.id],
+  });
+
   if (existing.recurring_reminder_id) {
     revalidatePath('/reminders');
   }
@@ -994,6 +1018,18 @@ export async function cancelPayment(
     };
   }
 
+  await resolveActionNotifications({
+    companyId: existing.company_id || activeCompany.id,
+    eventTypes: [
+      'SUBMITTED_FOR_VERIFICATION',
+      'VERIFIED_FOR_APPROVAL',
+      'APPROVED',
+      'HELD',
+      'REJECTED',
+    ],
+    paymentItemIds: [updated.id],
+  });
+
   if (existing.recurring_reminder_id) {
     await syncReminderCompletionOnTransition({
       companyId: existing.company_id || activeCompany.id,
@@ -1086,6 +1122,11 @@ export async function ownerApprovePayment(
   }
 
   if (updated.company_id) {
+    await resolveActionNotifications({
+      companyId: updated.company_id,
+      eventTypes: ['VERIFIED_FOR_APPROVAL', 'SUBMITTED_FOR_VERIFICATION'],
+      paymentItemIds: [updated.id],
+    });
     const partyName =
       updated.vendor?.party_name || updated.vendor?.name || 'Vendor';
     await dispatchWorkflowNotification({
@@ -1170,6 +1211,12 @@ export async function bulkApprovePayments(
   if (updateError) {
     return { success: false, error: updateError.message || 'Failed to bulk approve payments.' };
   }
+
+  await resolveActionNotifications({
+    companyId: activeCompany.id,
+    eventTypes: ['VERIFIED_FOR_APPROVAL', 'SUBMITTED_FOR_VERIFICATION'],
+    paymentItemIds: eligibleIds,
+  });
 
   const creatorIds = Array.from(
     new Set(
@@ -1267,6 +1314,12 @@ export async function ownerHoldPayment(
       error: updateError?.message || 'Failed to update hold status.',
     };
   }
+
+  await resolveActionNotifications({
+    companyId: updated.company_id || activeCompany.id,
+    eventTypes: ['VERIFIED_FOR_APPROVAL', 'HELD'],
+    paymentItemIds: [updated.id],
+  });
 
   if (newStatus === 'ON_HOLD' && updated.company_id) {
     const partyName =
@@ -1381,6 +1434,17 @@ export async function ownerRejectPayment(
   }
 
   if (updated.company_id) {
+    await resolveActionNotifications({
+      companyId: updated.company_id,
+      eventTypes: [
+        'SUBMITTED_FOR_VERIFICATION',
+        'VERIFIED_FOR_APPROVAL',
+        'APPROVED',
+        'HELD',
+        'REJECTED',
+      ],
+      paymentItemIds: [updated.id],
+    });
     const partyName =
       updated.vendor?.party_name || updated.vendor?.name || 'Vendor';
     await dispatchWorkflowNotification({
@@ -1815,6 +1879,12 @@ export async function markPaymentPaid(
     });
   }
 
+  await resolveSettledPaymentNotifications({
+    companyId: existing.company_id || activeCompany.id,
+    settledIds: [updated.id],
+    supabase,
+  });
+
   revalidatePath('/payments');
   revalidatePath('/approvals');
   revalidatePath('/verify');
@@ -1826,6 +1896,50 @@ export async function markPaymentPaid(
 }
 
 export const markPaidWithUtr = markPaymentPaid;
+
+async function resolveSettledPaymentNotifications(params: {
+  companyId: string;
+  settledIds: string[];
+  supabase: Awaited<ReturnType<typeof createClient>>;
+}): Promise<void> {
+  await Promise.all([
+    resolveActionNotifications({
+      companyId: params.companyId,
+      eventTypes: [
+        'APPROVED',
+        'HELD',
+        'VERIFIED_FOR_APPROVAL',
+        'SUBMITTED_FOR_VERIFICATION',
+        'BANK_OTP_READY',
+        'BANK_OTP_RELEASED',
+      ],
+      paymentItemIds: params.settledIds,
+    }),
+    resolveActionNotifications({
+      companyId: params.companyId,
+      eventTypes: ['BANK_OTP_RELEASED'],
+      clearAllCompanyForEvents: true,
+    }),
+  ]);
+
+  try {
+    const { count: remainingApprovedCount, error: countError } = await params.supabase
+      .from('payment_items')
+      .select('id', { count: 'exact', head: true })
+      .eq('company_id', params.companyId)
+      .eq('status', 'APPROVED');
+
+    if (!countError && remainingApprovedCount === 0) {
+      await resolveActionNotifications({
+        companyId: params.companyId,
+        eventTypes: ['BANK_OTP_READY'],
+        clearAllCompanyForEvents: true,
+      });
+    }
+  } catch (err) {
+    console.warn('[Notifications] Remaining approved count check failed:', err);
+  }
+}
 
 /**
  * Batch-settle multiple APPROVED payments with a single combined Bank Receipt PDF/Image.
@@ -2073,6 +2187,12 @@ export async function settlePaymentBatch(
       })
     )
   );
+
+  await resolveSettledPaymentNotifications({
+    companyId: activeCompany.id,
+    settledIds: updatedPayments.map((p) => p.id).filter(Boolean),
+    supabase,
+  });
 
   // 6. Dispatch role-aware grouped notifications & Web Push (Auditors/Admins -> /audit, Approvers/Verifiers -> /history)
   try {
@@ -2641,6 +2761,12 @@ export async function notifyPreparerBankReleased(input?: {
   const title = `[${companyCode}] Bank Payment Released — Enter UTRs`;
   const body = `${profile.full_name} completed Bank OTP release. You can now download UTRs and settle the batch.${note ? ` (${note})` : ''}`;
 
+  await resolveActionNotifications({
+    companyId: activeCompany.id,
+    eventTypes: ['BANK_OTP_READY'],
+    clearAllCompanyForEvents: true,
+  });
+
   return dispatchRoleAlertNotification({
     companyId: activeCompany.id,
     actorId: user.id,
@@ -2653,4 +2779,218 @@ export async function notifyPreparerBankReleased(input?: {
     priority: 'urgent',
     actionLabel: 'Enter UTRs',
   });
+}
+
+const manualWorkflowAlertSchema = z.object({
+  targetStage: z.enum(['VERIFIER', 'APPROVER_APPROVAL', 'APPROVER_BANK_OTP']),
+  paymentIds: z.array(z.string().uuid('Valid payment ID is required.')).optional(),
+  customNote: z.string().trim().max(140, 'Note must be 140 characters or less.').optional().nullable(),
+});
+
+/**
+ * Manual workflow nudge/alert sent by an active Preparer or Administrator for any pending stage
+ * (Verifier, Approver Approval, or Approver Bank OTP), using real server-side counts & totals.
+ */
+export async function sendManualWorkflowAlert(input: {
+  targetStage: 'VERIFIER' | 'APPROVER_APPROVAL' | 'APPROVER_BANK_OTP';
+  paymentIds?: string[];
+  customNote?: string | null;
+}): Promise<ActionResult<{ notifiedCount: number; itemCount: number; totalAmount: number }>> {
+  const parsed = manualWorkflowAlertSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: parsed.error.issues[0]?.message || 'Invalid workflow alert payload.',
+    };
+  }
+
+  const { user, profile, activeCompany, allowedCompanies } =
+    await getCurrentUserContext();
+
+  if (!user || !profile || !profile.is_active) {
+    return { success: false, error: 'Unauthorized. Please sign in.' };
+  }
+
+  if (profile.role !== 'PREPARER' && !profile.is_admin) {
+    return {
+      success: false,
+      error: 'Only Accounts Preparers or Administrators can send workflow alerts.',
+    };
+  }
+
+  if (!activeCompany || !allowedCompanies.some((c) => c.id === activeCompany.id)) {
+    return { success: false, error: 'Active company workspace could not be determined.' };
+  }
+
+  if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    return {
+      success: false,
+      error: 'Notification service is not configured on the server.',
+    };
+  }
+
+  const { targetStage, paymentIds, customNote } = parsed.data;
+  const supabase = await createClient();
+
+  let itemsQuery = supabase
+    .from('payment_items')
+    .select('id, net_payable')
+    .eq('company_id', activeCompany.id);
+
+  if (targetStage === 'VERIFIER') {
+    itemsQuery = itemsQuery.eq('status', 'PENDING_VERIFICATION');
+  } else if (targetStage === 'APPROVER_APPROVAL') {
+    itemsQuery = itemsQuery.in('status', ['PENDING_APPROVAL', 'ON_HOLD']);
+  } else {
+    itemsQuery = itemsQuery.eq('status', 'APPROVED');
+  }
+
+  const uniquePaymentIds = Array.from(new Set((paymentIds || []).filter(Boolean)));
+  if (uniquePaymentIds.length > 0) {
+    itemsQuery = itemsQuery.in('id', uniquePaymentIds);
+  }
+
+  const { data: matchedItems, error: itemsError } = await itemsQuery;
+  if (itemsError) {
+    return {
+      success: false,
+      error: itemsError.message || 'Failed to check pending bills.',
+    };
+  }
+
+  if (!matchedItems || matchedItems.length === 0) {
+    return {
+      success: false,
+      error: 'No pending bills found in this stage to alert.',
+    };
+  }
+
+  const itemCount = matchedItems.length;
+  const totalAmount = round2(
+    matchedItems.reduce((sum, item) => sum + Number(item.net_payable || 0), 0)
+  );
+
+  const admin = createAdminClient();
+  const [profilesRes, accessRes] = await Promise.all([
+    admin
+      .from('profiles')
+      .select('id, role, is_admin, is_active')
+      .eq('is_active', true),
+    admin
+      .from('user_company_access')
+      .select('user_id')
+      .eq('company_id', activeCompany.id),
+  ]);
+
+  if (profilesRes.error) {
+    return { success: false, error: profilesRes.error.message };
+  }
+  if (accessRes.error) {
+    return { success: false, error: accessRes.error.message };
+  }
+
+  const companyUserIds = new Set((accessRes.data || []).map((r) => r.user_id));
+  const hasCompanyAccess = (p: { id: string; is_admin: boolean }) =>
+    Boolean(p.is_admin) || companyUserIds.has(p.id);
+
+  const recipientIds = (profilesRes.data || [])
+    .filter((p) => {
+      if (p.id === user.id) return false;
+      if (!hasCompanyAccess(p)) return false;
+      if (targetStage === 'VERIFIER') {
+        return p.role === 'VERIFIER';
+      }
+      if (targetStage === 'APPROVER_APPROVAL') {
+        return p.role === 'APPROVER';
+      }
+      return p.role === 'APPROVER' || Boolean(p.is_admin);
+    })
+    .map((p) => p.id);
+
+  if (recipientIds.length === 0) {
+    return {
+      success: false,
+      error:
+        targetStage === 'VERIFIER'
+          ? 'No active Verifier found for this company.'
+          : 'No active Approver found for this company.',
+    };
+  }
+
+  const companyCode = (activeCompany.code || 'DESK').trim().toUpperCase();
+  const s = itemCount === 1 ? '' : 's';
+  const cleanNote = (customNote || '').replace(/\s+/g, ' ').trim();
+  const noteSuffix = cleanNote ? ` Note: ${cleanNote}` : '';
+
+  let eventType: NotificationEvent;
+  let actionUrl: string;
+  let actionLabel: string;
+  let title: string;
+  let body: string;
+
+  if (targetStage === 'VERIFIER') {
+    eventType = 'SUBMITTED_FOR_VERIFICATION';
+    actionUrl = '/verify';
+    actionLabel = 'Verify Now';
+    title = `[${companyCode}] Reminder: ${itemCount} Bill${s} Pending Verification`;
+    body = `${itemCount} bill${s} (${formatINR(totalAmount)}) waiting for verification.${noteSuffix}`;
+  } else if (targetStage === 'APPROVER_APPROVAL') {
+    eventType = 'VERIFIED_FOR_APPROVAL';
+    actionUrl = '/approvals';
+    actionLabel = 'Review & Approve';
+    title = `[${companyCode}] Reminder: ${itemCount} Bill${s} Pending Approval`;
+    body = `${itemCount} verified bill${s} (${formatINR(totalAmount)}) waiting for your approval.${noteSuffix}`;
+  } else {
+    eventType = 'BANK_OTP_READY';
+    actionUrl = '/approvals?tab=APPROVED';
+    actionLabel = 'Release Bank OTP';
+    title = `[${companyCode}] Ready for Bank OTP (${itemCount} payment${s})`;
+    body = `${itemCount} payment${s} (${formatINR(totalAmount)}) uploaded to bank portal. Please release via OTP.${noteSuffix}`;
+  }
+
+  const notificationRows = recipientIds.map((recipientId) => ({
+    company_id: activeCompany.id,
+    recipient_user_id: recipientId,
+    payment_item_id: matchedItems.length === 1 ? matchedItems[0].id : null,
+    action_url: actionUrl,
+    event_type: eventType,
+    title,
+    body,
+    is_read: false,
+  }));
+
+  const { error: insertError } = await admin
+    .from('notifications')
+    .insert(notificationRows);
+
+  if (insertError) {
+    return {
+      success: false,
+      error: insertError.message || 'Failed to save workflow alert notification.',
+    };
+  }
+
+  try {
+    await Promise.race([
+      sendPushToUsers(recipientIds, {
+        title,
+        body,
+        url: actionUrl,
+        priority: 'urgent',
+        actionLabel,
+      }),
+      new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+    ]);
+  } catch (err) {
+    console.warn('[Notifications] Non-blocking push delivery failed:', err);
+  }
+
+  return {
+    success: true,
+    data: {
+      notifiedCount: recipientIds.length,
+      itemCount,
+      totalAmount,
+    },
+  };
 }
