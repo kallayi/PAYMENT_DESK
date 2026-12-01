@@ -52,7 +52,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { formatHumanDate, formatShortDate, formatINR, getTodayISTDateString, toISTDateIso } from '@/lib/format';
+import { formatHumanDate, formatShortDate, formatINR, getPaymentActionTimestamp, getTodayISTDateString, toISTDateIso } from '@/lib/format';
 import type {
   Company,
   CompanyBank,
@@ -1258,6 +1258,14 @@ export function PaymentsWorkspace({
                               fullName={item.source_bank?.bank_name || item.source_bank?.full_name}
                             />
                             <PaymentStatusBadge status={item.status} />
+                            {(() => {
+                              const actionTs = getPaymentActionTimestamp(item);
+                              return actionTs.timestampIso ? (
+                                <span className="text-[10px] text-slate-500 tabular-nums leading-tight">
+                                  {actionTs.actionLabel} · {actionTs.formatted}
+                                </span>
+                              ) : null;
+                            })()}
                           </div>
                         </td>
 
@@ -1455,6 +1463,14 @@ export function PaymentsWorkspace({
                         <div className="mt-1">
                           <PaymentStatusBadge status={item.status} />
                         </div>
+                        {(() => {
+                          const actionTs = getPaymentActionTimestamp(item);
+                          return actionTs.timestampIso ? (
+                            <div className="text-[10px] text-slate-500 tabular-nums mt-0.5">
+                              {actionTs.actionLabel} · {actionTs.formatted}
+                            </div>
+                          ) : null;
+                        })()}
                       </div>
                     </div>
 

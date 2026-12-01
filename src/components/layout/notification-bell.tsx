@@ -27,6 +27,7 @@ import {
   playNotificationAlertSound,
   type AlertPriority,
 } from '@/lib/alert-sound';
+import { formatActionTimestamp } from '@/lib/format';
 import type { Company, Notification, NotificationEvent, UserRole } from '@/types/database';
 
 interface NotificationBellProps {
@@ -907,10 +908,15 @@ export function NotificationBell({
                             {item.title}
                           </span>
                         </div>
-                        <span className="text-[10px] text-slate-400 shrink-0 inline-flex items-center gap-0.5">
-                          <Clock className="w-2.5 h-2.5" />
-                          {formatRelativeTime(item.created_at)}
-                        </span>
+                        <div className="text-right shrink-0 flex flex-col items-end">
+                          <span className="text-[10px] text-slate-500 inline-flex items-center gap-0.5 font-medium">
+                            <Clock className="w-2.5 h-2.5" />
+                            {formatRelativeTime(item.created_at)}
+                          </span>
+                          <span className="text-[9.5px] text-slate-400 tabular-nums leading-tight">
+                            {formatActionTimestamp(item.created_at)}
+                          </span>
+                        </div>
                       </div>
                       <p className="text-[11px] text-slate-600 mt-0.5 line-clamp-2 leading-snug">
                         {item.body}

@@ -49,9 +49,13 @@ function formatStageTimestamp(isoString: string | null | undefined): string {
   try {
     const d = new Date(isoString);
     if (isNaN(d.getTime())) return '';
-    return d.toLocaleDateString('en-IN', {
+    return d.toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
       day: '2-digit',
       month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
     });
   } catch {
     return '';
@@ -596,7 +600,7 @@ export function LiveWorkflowTracker({
                               {step.actor}
                             </div>
                             {step.timestamp && (
-                              <div className="hidden sm:block text-[10px] text-slate-400 tabular-nums">
+                              <div className="text-[9.5px] sm:text-[10px] leading-tight text-slate-500 tabular-nums mt-0.5">
                                 {step.timestamp}
                               </div>
                             )}

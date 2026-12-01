@@ -10,7 +10,7 @@ import {
   CreditCard,
   ExternalLink,
 } from 'lucide-react';
-import { formatINR, formatINRInWords, formatShortDate } from '@/lib/format';
+import { formatINR, formatINRInWords, formatShortDate, formatActionTimestamp } from '@/lib/format';
 import { OwnerBankSwitcher } from '@/components/payments/owner-bank-switcher';
 import { PaymentModeBadge } from '@/components/payments/payment-status-badge';
 import type { CompanyBank, PaymentItem } from '@/types/database';
@@ -128,6 +128,16 @@ export function OwnerApprovalCard({
               </span>
               <span className="text-slate-300">·</span>
               <PaymentModeBadge mode={item.payment_mode} compact />
+              <span className="text-slate-300">·</span>
+              <span className="tabular-nums text-slate-600">
+                {item.status === 'APPROVED'
+                  ? `Approved · ${formatActionTimestamp(item.approved_at || item.updated_at)}`
+                  : item.status === 'ON_HOLD'
+                    ? `Held · ${formatActionTimestamp(item.updated_at || item.verified_at)}`
+                    : item.verified_at
+                      ? `Verified · ${formatActionTimestamp(item.verified_at)}`
+                      : `Submitted · ${formatActionTimestamp(item.submitted_at || item.created_at)}`}
+              </span>
             </div>
           </div>
         </div>

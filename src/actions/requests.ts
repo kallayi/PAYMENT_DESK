@@ -578,7 +578,7 @@ export async function submitRequestToWorkflow(
     console.warn('[Requests] Non-blocking audit log insert error:', auditErr);
   }
 
-  // 6. Dispatch Verifier + Original Requester notifications concurrently
+  // 6. Dispatch Verifier next-action notification strictly
   const verifierIds = await getActiveRoleRecipientsForCompany({
     companyId: activeCompany.id,
     targetRole: 'VERIFIER',
@@ -588,37 +588,19 @@ export async function submitRequestToWorkflow(
   const companyCode = activeCompany.code || 'DESK';
   const netFormatted = formatINR(Number(newPayment.net_payable || computedNetPayable));
   const verifyUrl = `/verify?highlight=${encodeURIComponent(newPayment.id)}`;
-  const trackerUrl = `/tracker?highlight=${encodeURIComponent(newPayment.id)}`;
 
-  await Promise.all([
-    sendDirectRequestNotifications({
-      companyId: activeCompany.id,
-      recipientIds: verifierIds,
-      eventType: 'SUBMITTED_FOR_VERIFICATION',
-      title: `[${companyCode}] New Payment Pending Verification`,
-      body: `${vendorName} · ${netFormatted} submitted for verification.`,
-      pushUrl: verifyUrl,
-      paymentItemId: newPayment.id,
-      actionUrl: verifyUrl,
-      priority: 'urgent',
-      actionLabel: 'Verify Bill',
-    }),
-    existingReq.requested_by !== user.id
-      ? sendDirectRequestNotifications({
-          companyId: activeCompany.id,
-          recipientIds: [existingReq.requested_by],
-          eventType: 'PAYMENT_REQUEST_SUBMITTED',
-          title: `[${companyCode}] Request Submitted to Workflow`,
-          body: `${vendorName} (${netFormatted}) is now with Verifier.`,
-          pushUrl: trackerUrl,
-          paymentItemId: newPayment.id,
-          paymentRequestId: existingReq.id,
-          actionUrl: trackerUrl,
-          priority: 'normal',
-          actionLabel: 'View Request',
-        })
-      : Promise.resolve(),
-  ]);
+  await sendDirectRequestNotifications({
+    companyId: activeCompany.id,
+    recipientIds: verifierIds,
+    eventType: 'SUBMITTED_FOR_VERIFICATION',
+    title: `[${companyCode}] New Payment Pending Verification`,
+    body: `${vendorName} · ${netFormatted} submitted for verification.`,
+    pushUrl: verifyUrl,
+    paymentItemId: newPayment.id,
+    actionUrl: verifyUrl,
+    priority: 'urgent',
+    actionLabel: 'Verify Bill',
+  });
 
   revalidatePath('/requests');
   revalidatePath('/payments');

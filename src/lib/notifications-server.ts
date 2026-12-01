@@ -61,11 +61,6 @@ export async function dispatchWorkflowNotification(
     const companyCode = companyRes.data?.code || 'DESK';
     const activeProfiles = profilesRes.data || [];
     const companyUserIds = new Set((accessRes.data || []).map((row) => row.user_id));
-    const creatorIdSet = new Set<string>(
-      [input.createdById, ...(input.createdByIds || [])].filter(
-        (id): id is string => Boolean(id)
-      )
-    );
 
     const hasCompanyAccess = (p: { id: string; is_admin: boolean }) =>
       p.is_admin || companyUserIds.has(p.id);
@@ -138,22 +133,14 @@ export async function dispatchWorkflowNotification(
     const title = input.customTitle || defaultTitle;
     const body = input.customBody || defaultBody;
 
-    const recipientIdSet = new Set<string>();
-    for (const p of activeProfiles) {
-      if (p.id === input.actorId) continue;
-
-      if (targetRole === 'PREPARER') {
-        const isCompanyPreparer = p.role === 'PREPARER' && hasCompanyAccess(p);
-        const isCreator = creatorIdSet.has(p.id);
-        if (isCompanyPreparer || isCreator) {
-          recipientIdSet.add(p.id);
-        }
-      } else if (hasCompanyAccess(p) && p.role === targetRole) {
-        recipientIdSet.add(p.id);
-      }
-    }
-
-    const recipientIds = Array.from(recipientIdSet);
+    const recipientIds = activeProfiles
+      .filter(
+        (p) =>
+          p.id !== input.actorId &&
+          p.role === targetRole &&
+          hasCompanyAccess(p)
+      )
+      .map((p) => p.id);
     if (recipientIds.length === 0) {
       return;
     }

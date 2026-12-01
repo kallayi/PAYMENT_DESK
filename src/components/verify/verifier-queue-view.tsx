@@ -32,7 +32,7 @@ import {
 } from '@/components/ui/dialog';
 import { verifyPayment, ownerRejectPayment } from '@/actions/payments';
 import { getSignedFileUrl } from '@/actions/storage';
-import { formatINR, formatINRInWords, formatHumanDate, formatShortDate } from '@/lib/format';
+import { formatINR, formatINRInWords, formatHumanDate, formatShortDate, formatActionTimestamp } from '@/lib/format';
 import { BankBadge, PaymentModeBadge } from '@/components/payments/payment-status-badge';
 import { PaymentUrlSync, usePaymentHighlight } from '@/components/layout/payment-url-sync';
 import type { PaymentItem, CompanyBank, PaymentMode } from '@/types/database';
@@ -545,6 +545,9 @@ export function VerifierQueueView({
                         <div className="text-[10px] text-slate-400 mt-0.5">
                           By: {item.creator?.full_name || 'Preparer'}
                         </div>
+                        <div className="text-[10px] text-slate-500 tabular-nums mt-0.5">
+                          Submitted · {formatActionTimestamp(item.submitted_at || item.created_at)}
+                        </div>
                       </td>
 
                       {/* Gross & TDS */}
@@ -670,6 +673,9 @@ export function VerifierQueueView({
                       </div>
                       <div className="text-xs text-slate-500 font-mono mt-0.5">
                         Due: {formatShortDate(item.due_date)} • Ref: {item.invoice_ref}
+                      </div>
+                      <div className="text-[11px] text-slate-500 tabular-nums mt-0.5">
+                        Submitted · {formatActionTimestamp(item.submitted_at || item.created_at)}
                       </div>
                     </div>
                     <div className="text-right shrink-0">

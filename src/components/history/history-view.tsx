@@ -37,10 +37,12 @@ import { PaymentUrlSync, usePaymentHighlight } from '@/components/layout/payment
 import { markReceiptSent } from '@/actions/payments';
 import { getSignedFileUrl } from '@/actions/storage';
 import {
+  formatActionTimestamp,
   formatHumanDate,
   formatINR,
   formatPaymentMode,
   getCurrentISTInfo,
+  getPaymentActionTimestamp,
 } from '@/lib/format';
 import { generatePaymentsCSV, downloadCSV } from '@/lib/csv';
 import { toast } from 'sonner';
@@ -1258,7 +1260,19 @@ export function HistoryView({
                                   }`}
                               >
                                 <td className="py-3 px-3.5 tabular-nums text-slate-600 whitespace-nowrap">
-                                  {formatHumanDate(effectiveDate)}
+                                  <div>{formatHumanDate(effectiveDate)}</div>
+                                  <div className="text-[10px] text-slate-500 mt-0.5">
+                                    {p.status === 'PAID'
+                                      ? `Paid · ${formatActionTimestamp(p.paid_at || p.updated_at)}`
+                                      : p.status === 'REJECTED'
+                                        ? `Rejected · ${formatActionTimestamp(p.updated_at)}`
+                                        : `${getPaymentActionTimestamp(p).actionLabel} · ${getPaymentActionTimestamp(p).formatted}`}
+                                  </div>
+                                  {p.status === 'PAID' && p.audited_at && (
+                                    <div className="text-[10px] text-emerald-600 font-medium mt-0.5">
+                                      Audited · {formatActionTimestamp(p.audited_at)}
+                                    </div>
+                                  )}
                                 </td>
 
                                 <td className="py-3 px-3.5 max-w-[210px]">
@@ -1501,6 +1515,20 @@ export function HistoryView({
                                   <span className="font-mono truncate">
                                     {p.invoice_ref || 'NA'}
                                   </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 text-[10px] text-slate-500 tabular-nums">
+                                  <span>
+                                    {p.status === 'PAID'
+                                      ? `Paid · ${formatActionTimestamp(p.paid_at || p.updated_at)}`
+                                      : p.status === 'REJECTED'
+                                        ? `Rejected · ${formatActionTimestamp(p.updated_at)}`
+                                        : `${getPaymentActionTimestamp(p).actionLabel} · ${getPaymentActionTimestamp(p).formatted}`}
+                                  </span>
+                                  {p.status === 'PAID' && p.audited_at && (
+                                    <span className="text-emerald-600 font-medium">
+                                      · Audited · {formatActionTimestamp(p.audited_at)}
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                               <div className="text-right shrink-0">

@@ -87,7 +87,7 @@ export function formatDDMMYYYY(isoDate: string | null | undefined): string {
 }
 
 /**
- * Format ISO timestamp to readable date-time (e.g., "19 Nov 2026, 02:15 PM")
+ * Format ISO timestamp to readable IST date-time (e.g., "19 Nov 2026, 02:15 PM")
  */
 export function formatDateTime(isoString: string | null | undefined): string {
   if (!isoString) return '—';
@@ -95,6 +95,7 @@ export function formatDateTime(isoString: string | null | undefined): string {
     const d = new Date(isoString);
     if (isNaN(d.getTime())) return isoString;
     return d.toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
       day: '2-digit',
       month: 'short',
       year: 'numeric',
@@ -105,6 +106,93 @@ export function formatDateTime(isoString: string | null | undefined): string {
   } catch {
     return isoString;
   }
+}
+
+/**
+ * Format ISO timestamp to compact IST action date-time (e.g., "01 Dec, 12:15 PM")
+ */
+export function formatActionTimestamp(isoString: string | null | undefined): string {
+  if (!isoString) return '—';
+  try {
+    const d = new Date(isoString);
+    if (isNaN(d.getTime())) return '—';
+    return d.toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+  } catch {
+    return '—';
+  }
+}
+
+/**
+ * Resolve the primary latest action label & IST timestamp for a payment record.
+ */
+export function getPaymentActionTimestamp(payment: {
+  status: string;
+  created_at?: string | null;
+  submitted_at?: string | null;
+  verified_at?: string | null;
+  approved_at?: string | null;
+  paid_at?: string | null;
+  updated_at?: string | null;
+}): {
+  actionLabel: string;
+  timestampIso: string | null;
+  formatted: string;
+} {
+  let actionLabel = 'Updated';
+  let timestampIso: string | null = payment.updated_at || payment.created_at || null;
+
+  switch (payment.status) {
+    case 'DRAFT':
+      actionLabel = 'Drafted';
+      timestampIso = payment.updated_at || payment.created_at || null;
+      break;
+    case 'PENDING_VERIFICATION':
+      actionLabel = 'Submitted';
+      timestampIso = payment.submitted_at || payment.created_at || null;
+      break;
+    case 'PENDING_APPROVAL':
+      actionLabel = 'Verified';
+      timestampIso =
+        payment.verified_at || payment.submitted_at || payment.updated_at || null;
+      break;
+    case 'ON_HOLD':
+      actionLabel = 'Held';
+      timestampIso = payment.updated_at || null;
+      break;
+    case 'APPROVED':
+      actionLabel = 'Approved';
+      timestampIso = payment.approved_at || payment.updated_at || null;
+      break;
+    case 'PAID':
+      actionLabel = 'Paid';
+      timestampIso = payment.paid_at || payment.updated_at || null;
+      break;
+    case 'REJECTED':
+      actionLabel = 'Rejected';
+      timestampIso = payment.updated_at || null;
+      break;
+    case 'CANCELLED':
+      actionLabel = 'Cancelled';
+      timestampIso = payment.updated_at || null;
+      break;
+    default:
+      actionLabel = 'Updated';
+      timestampIso = payment.updated_at || payment.created_at || null;
+      break;
+  }
+
+  return {
+    actionLabel,
+    timestampIso,
+    formatted: formatActionTimestamp(timestampIso),
+  };
 }
 
 /**

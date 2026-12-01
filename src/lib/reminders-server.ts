@@ -89,7 +89,7 @@ export async function checkAndDispatchDueReminders(
       .from('profiles')
       .select('id, role, is_admin')
       .eq('is_active', true)
-      .or('role.eq.PREPARER,is_admin.eq.true');
+      .eq('role', 'PREPARER');
 
     if (!eligibleProfiles || eligibleProfiles.length === 0) {
       return { checked: candidates.length, dispatched: 0 };
@@ -114,7 +114,11 @@ export async function checkAndDispatchDueReminders(
       const companyAccess = accessByCompany.get(companyId) || new Set<string>();
 
       const recipientIds = eligibleProfiles
-        .filter((p) => p.is_admin || (p.role === 'PREPARER' && companyAccess.has(p.id)))
+        .filter(
+          (p) =>
+            p.role === 'PREPARER' &&
+            (Boolean(p.is_admin) || companyAccess.has(p.id))
+        )
         .map((p) => p.id);
 
       if (recipientIds.length === 0) continue;

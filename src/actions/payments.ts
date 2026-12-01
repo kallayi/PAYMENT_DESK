@@ -2194,7 +2194,7 @@ export async function settlePaymentBatch(
     supabase,
   });
 
-  // 6. Dispatch role-aware grouped notifications & Web Push (Auditors/Admins -> /audit, Approvers/Verifiers -> /history)
+  // 6. Dispatch next-action notifications & Web Push strictly to active Auditors for this company -> /audit
   try {
     if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
       const admin = createAdminClient();
@@ -2210,76 +2210,43 @@ export async function settlePaymentBatch(
       ]);
 
       const companyUserIds = new Set((accessRes.data || []).map((r) => r.user_id));
-      const recipients = (profilesRes.data || []).filter((p) => {
-        if (p.id === user.id) return false;
-        if (!['APPROVER', 'VERIFIER', 'AUDITOR'].includes(p.role)) return false;
-        return p.is_admin || companyUserIds.has(p.id);
-      });
+      const auditorIds = (profilesRes.data || [])
+        .filter((p) => {
+          if (p.id === user.id) return false;
+          if (p.role !== 'AUDITOR') return false;
+          return Boolean(p.is_admin) || companyUserIds.has(p.id);
+        })
+        .map((p) => p.id);
 
-      if (recipients.length > 0) {
+      if (auditorIds.length > 0) {
         const companyCode = activeCompany.code || 'DESK';
-        const title = `[${companyCode}] Batch ${createdBatch.batch_code} Settled`;
-        const body = `Batch ${createdBatch.batch_code} Settled: ${createdBatch.item_count} payment${createdBatch.item_count === 1 ? '' : 's'} (${formatINR(createdBatch.total_amount)})`;
+        const title = `[${companyCode}] Batch ${createdBatch.batch_code} Settled — Audit Ready`;
+        const body = `Batch ${createdBatch.batch_code} Settled: ${createdBatch.item_count} payment${createdBatch.item_count === 1 ? '' : 's'} (${formatINR(createdBatch.total_amount)}) ready for audit.`;
         const auditUrl = `/audit?batch=${encodeURIComponent(createdBatch.id)}`;
-        const historyUrl = updatedPayments[0]?.id
-          ? `/history?highlight=${encodeURIComponent(updatedPayments[0].id)}`
-          : '/history';
 
-        const auditorAdminIds: string[] = [];
-        const approverVerifierIds: string[] = [];
-
-        const notificationRows = recipients.map((p) => {
-          const isAuditTarget = p.role === 'AUDITOR' || Boolean(p.is_admin);
-          const actionUrl = isAuditTarget ? auditUrl : historyUrl;
-          if (isAuditTarget) {
-            auditorAdminIds.push(p.id);
-          } else {
-            approverVerifierIds.push(p.id);
-          }
-          return {
-            company_id: activeCompany.id,
-            recipient_user_id: p.id,
-            payment_item_id: updatedPayments[0]?.id || null,
-            action_url: actionUrl,
-            event_type: 'BATCH_SETTLED' as const,
-            title,
-            body,
-            is_read: false,
-          };
-        });
+        const notificationRows = auditorIds.map((auditorId) => ({
+          company_id: activeCompany.id,
+          recipient_user_id: auditorId,
+          payment_item_id: updatedPayments[0]?.id || null,
+          action_url: auditUrl,
+          event_type: 'BATCH_SETTLED' as const,
+          title,
+          body,
+          is_read: false,
+        }));
 
         await admin.from('notifications').insert(notificationRows);
 
-        const pushTasks: Promise<void>[] = [];
-        if (auditorAdminIds.length > 0) {
-          pushTasks.push(
-            sendPushToUsers(auditorAdminIds, {
-              title,
-              body,
-              url: auditUrl,
-              priority: 'normal',
-              actionLabel: 'View Batch',
-            })
-          );
-        }
-        if (approverVerifierIds.length > 0) {
-          pushTasks.push(
-            sendPushToUsers(approverVerifierIds, {
-              title,
-              body,
-              url: historyUrl,
-              priority: 'normal',
-              actionLabel: 'View History',
-            })
-          );
-        }
-
-        if (pushTasks.length > 0) {
-          await Promise.race([
-            Promise.all(pushTasks).then(() => undefined),
-            new Promise<void>((resolve) => setTimeout(resolve, 2500)),
-          ]);
-        }
+        await Promise.race([
+          sendPushToUsers(auditorIds, {
+            title,
+            body,
+            url: auditUrl,
+            priority: 'normal',
+            actionLabel: 'Audit Batch',
+          }).then(() => undefined),
+          new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+        ]);
       }
     }
   } catch (err) {
@@ -2561,10 +2528,7 @@ async function dispatchRoleAlertNotification(params: {
       if (p.id === params.actorId) return false;
       const hasAccess = p.is_admin || companyUserIds.has(p.id);
       if (!hasAccess) return false;
-      if (params.targetRole === 'APPROVER') {
-        return p.role === 'APPROVER' || Boolean(p.is_admin);
-      }
-      return p.role === 'PREPARER';
+      return p.role === params.targetRole;
     })
     .map((p) => p.id);
 
@@ -2900,10 +2864,7 @@ export async function sendManualWorkflowAlert(input: {
       if (targetStage === 'VERIFIER') {
         return p.role === 'VERIFIER';
       }
-      if (targetStage === 'APPROVER_APPROVAL') {
-        return p.role === 'APPROVER';
-      }
-      return p.role === 'APPROVER' || Boolean(p.is_admin);
+      return p.role === 'APPROVER';
     })
     .map((p) => p.id);
 
