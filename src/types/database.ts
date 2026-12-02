@@ -33,11 +33,22 @@ export type NotificationEvent =
   | 'PAYMENT_REQUEST_DECLINED'
   | 'BATCH_SETTLED'
   | 'BANK_OTP_READY'
-  | 'BANK_OTP_RELEASED';
+  | 'BANK_OTP_RELEASED'
+  | 'VENDOR_REQUEST_SUBMITTED'
+  | 'VENDOR_REQUEST_VERIFIED'
+  | 'VENDOR_REQUEST_APPROVED'
+  | 'VENDOR_REQUEST_REJECTED';
 
 export type AuditStatus = 'PENDING' | 'AUDITED' | 'FLAGGED';
 
 export type PaymentRequestStatus = 'PENDING' | 'SUBMITTED' | 'DECLINED' | 'CANCELLED';
+
+export type VendorAccountRequestStatus =
+  | 'PENDING_VERIFICATION'
+  | 'PENDING_APPROVAL'
+  | 'APPROVED'
+  | 'CREATED'
+  | 'REJECTED';
 
 export type Company = {
   id: string;
@@ -192,6 +203,7 @@ export type Notification = {
   recipient_user_id: string;
   payment_item_id: string | null;
   payment_request_id?: string | null;
+  vendor_request_id?: string | null;
   action_url?: string | null;
   event_type: NotificationEvent;
   title: string;
@@ -201,6 +213,41 @@ export type Notification = {
 
   // Joined relations
   payment_item?: PaymentItem | null;
+};
+
+export type VendorAccountRequest = {
+  id: string;
+  company_id: string;
+  party_name: string;
+  beneficiary_name: string;
+  account_number: string;
+  ifsc_code: string;
+  whatsapp_number: string | null;
+  remarks: string | null;
+  bank_beneficiary_code: string | null;
+  status: VendorAccountRequestStatus;
+  created_by: string;
+  submitted_at: string;
+  verified_by: string | null;
+  verified_at: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  rejected_by: string | null;
+  rejected_at: string | null;
+  rejection_reason: string | null;
+  account_created_by: string | null;
+  account_created_at: string | null;
+  created_vendor_id: string | null;
+  created_at: string;
+  updated_at: string;
+
+  // Joined relations
+  creator?: Profile | null;
+  verifier?: Profile | null;
+  approver?: Profile | null;
+  rejecter?: Profile | null;
+  account_creator?: Profile | null;
+  created_vendor?: Vendor | null;
 };
 
 export type PaymentRequest = {
@@ -444,6 +491,7 @@ export type Database = {
           recipient_user_id: string;
           payment_item_id?: string | null;
           payment_request_id?: string | null;
+          vendor_request_id?: string | null;
           action_url?: string | null;
           event_type: NotificationEvent;
           title: string;
@@ -452,6 +500,37 @@ export type Database = {
           created_at?: string;
         };
         Update: Partial<Omit<Notification, 'id'>>;
+        Relationships: [];
+      };
+      vendor_account_requests: {
+        Row: VendorAccountRequest;
+        Insert: {
+          id?: string;
+          company_id: string;
+          party_name: string;
+          beneficiary_name: string;
+          account_number: string;
+          ifsc_code: string;
+          whatsapp_number?: string | null;
+          remarks?: string | null;
+          bank_beneficiary_code?: string | null;
+          status?: VendorAccountRequestStatus;
+          created_by: string;
+          submitted_at?: string;
+          verified_by?: string | null;
+          verified_at?: string | null;
+          approved_by?: string | null;
+          approved_at?: string | null;
+          rejected_by?: string | null;
+          rejected_at?: string | null;
+          rejection_reason?: string | null;
+          account_created_by?: string | null;
+          account_created_at?: string | null;
+          created_vendor_id?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Omit<VendorAccountRequest, 'id'>>;
         Relationships: [];
       };
       payment_requests: {

@@ -531,8 +531,8 @@ export function PaymentsWorkspace({
     try {
       const paymentIds =
         alertStage === 'APPROVER_BANK_OTP' &&
-        activeTab === 'APPROVED' &&
-        selectedApprovedIds.size > 0
+          activeTab === 'APPROVED' &&
+          selectedApprovedIds.size > 0
           ? otpAlertItems.map((p) => p.id)
           : undefined;
 
@@ -720,8 +720,8 @@ export function PaymentsWorkspace({
   const tabRows =
     activeTab === 'PENDING_APPROVAL'
       ? payments.filter(
-          (p) => p.status === 'PENDING_APPROVAL' || p.status === 'ON_HOLD'
-        )
+        (p) => p.status === 'PENDING_APPROVAL' || p.status === 'ON_HOLD'
+      )
       : payments.filter((p) => p.status === activeTab);
 
   const filteredRows =
@@ -867,11 +867,10 @@ export function PaymentsWorkspace({
               key={pill.id}
               type="button"
               onClick={() => setModeFilter(pill.id)}
-              className={`min-h-[32px] px-2.5 py-1 rounded-full border text-[11px] font-semibold tabular-nums transition-colors cursor-pointer ${
-                modeFilter === pill.id
+              className={`min-h-[32px] px-2.5 py-1 rounded-full border text-[11px] font-semibold tabular-nums transition-colors cursor-pointer ${modeFilter === pill.id
                   ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
                   : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-              }`}
+                }`}
             >
               {pill.label}
             </button>
@@ -971,13 +970,12 @@ export function PaymentsWorkspace({
                               key={group.dateIso}
                               type="button"
                               onClick={() => toggleSelectIdGroup(group.itemIds)}
-                              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
-                                isGroupActive
+                              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${isGroupActive
                                   ? 'bg-brand-tint text-brand border-brand/50 shadow-2xs'
                                   : isAutoHighlighted
                                     ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100/70'
                                     : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
-                              }`}
+                                }`}
                             >
                               {group.label} ({group.itemIds.length})
                             </button>
@@ -1001,11 +999,10 @@ export function PaymentsWorkspace({
                               key={group.bankId}
                               type="button"
                               onClick={() => toggleSelectIdGroup(group.itemIds)}
-                              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
-                                isGroupActive
+                              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${isGroupActive
                                   ? 'bg-brand-tint text-brand border-brand/40'
                                   : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
-                              }`}
+                                }`}
                             >
                               {group.label} ({group.itemIds.length})
                             </button>
@@ -1781,21 +1778,19 @@ export function PaymentsWorkspace({
                     type="button"
                     disabled={isSendingManualAlert}
                     onClick={() => setAlertStage(option.id)}
-                    className={`w-full text-left p-3 rounded-xl border transition-all cursor-pointer ${
-                      isSelected
+                    className={`w-full text-left p-3 rounded-xl border transition-all cursor-pointer ${isSelected
                         ? 'border-[#7F1D1D] bg-rose-50/60 shadow-xs'
                         : 'border-slate-200 bg-white hover:bg-slate-50'
-                    }`}
+                      }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1 space-y-0.5">
                         <div className="flex items-center gap-2">
                           <span
-                            className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${
-                              isSelected
+                            className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${isSelected
                                 ? 'border-[#7F1D1D] bg-[#7F1D1D]'
                                 : 'border-slate-300 bg-white'
-                            }`}
+                              }`}
                           >
                             {isSelected && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
                           </span>
@@ -1807,9 +1802,8 @@ export function PaymentsWorkspace({
                       </div>
                       <div className="text-right shrink-0 tabular-nums">
                         <div
-                          className={`text-xs font-bold ${
-                            option.count > 0 ? 'text-slate-900' : 'text-slate-400'
-                          }`}
+                          className={`text-xs font-bold ${option.count > 0 ? 'text-slate-900' : 'text-slate-400'
+                            }`}
                         >
                           {option.count} bill{s}
                         </div>

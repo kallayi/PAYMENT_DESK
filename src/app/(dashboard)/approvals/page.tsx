@@ -4,15 +4,25 @@ import { createClient } from '@/lib/supabase/server';
 import { getCurrentUserContext } from '@/lib/auth';
 import { OwnerApprovalsView } from '@/components/payments/owner-approvals-view';
 import { Loader2 } from 'lucide-react';
-import type { CompanyBank, PaymentItem } from '@/types/database';
+import type { CompanyBank, PaymentItem, VendorAccountRequest } from '@/types/database';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
 export const metadata = {
   title: 'Approvals | Payment Desk',
-  description: 'Approver authorization portal for vendor payments and bank disbursements.',
+  description: 'Approver authorization portal for vendor payments, bank disbursements, and vendor account approvals.',
 };
+
+const VENDOR_REQUEST_SELECT = `
+  *,
+  creator:profiles!created_by(id, full_name, role),
+  verifier:profiles!verified_by(id, full_name, role),
+  approver:profiles!approved_by(id, full_name, role),
+  rejecter:profiles!rejected_by(id, full_name, role),
+  account_creator:profiles!account_created_by(id, full_name, role),
+  created_vendor:vendors!created_vendor_id(*)
+`;
 
 function ApprovalsLoadingSkeleton() {
   return (
@@ -56,12 +66,27 @@ export default async function ApprovalsPage() {
     .in('status', ['PENDING_APPROVAL', 'ON_HOLD', 'PENDING_VERIFICATION', 'APPROVED'])
     .order('created_at', { ascending: false });
 
+  let vendorRequestsQuery = supabase
+    .from('vendor_account_requests')
+    .select(VENDOR_REQUEST_SELECT)
+    .in('status', ['PENDING_APPROVAL', 'PENDING_VERIFICATION', 'APPROVED', 'CREATED', 'REJECTED'])
+    .order('created_at', { ascending: false });
+
   if (activeCompany) {
     banksQuery = banksQuery.eq('company_id', activeCompany.id);
     paymentsQuery = paymentsQuery.eq('company_id', activeCompany.id);
+    vendorRequestsQuery = vendorRequestsQuery.eq('company_id', activeCompany.id);
   }
 
-  const [banksRes, paymentsRes] = await Promise.all([banksQuery, paymentsQuery]);
+  const [banksRes, paymentsRes, vendorRequestsRes] = await Promise.all([
+    banksQuery,
+    paymentsQuery,
+    vendorRequestsQuery,
+  ]);
+
+  if (vendorRequestsRes.error) {
+    console.warn('[ApprovalsPage] Vendor requests fetch warning:', vendorRequestsRes.error.message);
+  }
 
   const canSeeFullDebitAc = profile.is_admin;
   const banks = ((banksRes.data || []) as CompanyBank[]).map((b) =>
@@ -83,8 +108,14 @@ export default async function ApprovalsPage() {
     <React.Suspense fallback={<ApprovalsLoadingSkeleton />}>
       <OwnerApprovalsView
         initialPayments={payments}
+        initialVendorRequests={
+          (vendorRequestsRes.data || []) as unknown as VendorAccountRequest[]
+        }
         banks={banks}
         companyName={activeCompany?.name || 'INDFURN'}
+        userRole={profile.role}
+        isAdmin={profile.is_admin}
+        currentUserId={user.id}
       />
     </React.Suspense>
   );

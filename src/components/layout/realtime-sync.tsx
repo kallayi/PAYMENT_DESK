@@ -137,6 +137,24 @@ export function RealtimeSync({ companyId, userId }: RealtimeSyncProps) {
         'postgres_changes',
         companyFilter
           ? {
+              event: '*',
+              schema: 'public',
+              table: 'vendor_account_requests',
+              filter: companyFilter,
+            }
+          : {
+              event: '*',
+              schema: 'public',
+              table: 'vendor_account_requests',
+            },
+        () => {
+          triggerRefresh();
+        }
+      )
+      .on(
+        'postgres_changes',
+        companyFilter
+          ? {
               event: 'UPDATE',
               schema: 'public',
               table: 'company_banks',

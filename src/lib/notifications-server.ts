@@ -184,6 +184,158 @@ export async function dispatchWorkflowNotification(
 }
 
 /**
+ * Internal server-side vendor account request notification dispatcher.
+ * Strictly notifies ONLY the next-action recipient(s):
+ *   - VENDOR_REQUEST_SUBMITTED -> active VERIFIER users for companyId (/verify?section=vendors)
+ *   - VENDOR_REQUEST_VERIFIED  -> active APPROVER users for companyId (/approvals?section=vendors)
+ *   - VENDOR_REQUEST_APPROVED  -> active PREPARER users for companyId (/vendors?tab=approvals)
+ *   - VENDOR_REQUEST_REJECTED  -> strictly original creator (createdById) (/vendors?tab=approvals)
+ */
+export async function dispatchVendorRequestNotification(params: {
+  companyId: string;
+  vendorRequestId: string;
+  eventType:
+    | 'VENDOR_REQUEST_SUBMITTED'
+    | 'VENDOR_REQUEST_VERIFIED'
+    | 'VENDOR_REQUEST_APPROVED'
+    | 'VENDOR_REQUEST_REJECTED';
+  actorId: string;
+  partyName: string;
+  ifscCode: string;
+  reason?: string | null;
+  createdById?: string | null;
+}): Promise<void> {
+  try {
+    if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      console.warn('[Notifications] SUPABASE_SERVICE_ROLE_KEY missing; skipping vendor request notification.');
+      return;
+    }
+
+    const admin = createAdminClient();
+    const [companyRes, profilesRes, accessRes] = await Promise.all([
+      admin
+        .from('companies')
+        .select('code, name')
+        .eq('id', params.companyId)
+        .maybeSingle(),
+      admin
+        .from('profiles')
+        .select('id, role, is_admin, is_active')
+        .eq('is_active', true),
+      admin
+        .from('user_company_access')
+        .select('user_id')
+        .eq('company_id', params.companyId),
+    ]);
+
+    if (profilesRes.error) {
+      console.warn('[Notifications] Profiles query error:', profilesRes.error.message);
+    }
+    if (accessRes.error) {
+      console.warn('[Notifications] Company access query error:', accessRes.error.message);
+    }
+
+    const companyCode = companyRes.data?.code || 'DESK';
+    const activeProfiles = profilesRes.data || [];
+    const companyUserIds = new Set((accessRes.data || []).map((row) => row.user_id));
+
+    const hasCompanyAccess = (p: { id: string; is_admin: boolean }) =>
+      p.is_admin || companyUserIds.has(p.id);
+
+    const encodedId = encodeURIComponent(params.vendorRequestId);
+    let targetUrl: string;
+    let title: string;
+    let body: string;
+    let actionLabel: string;
+    let recipientIds: string[] = [];
+
+    switch (params.eventType) {
+      case 'VENDOR_REQUEST_SUBMITTED':
+        targetUrl = `/verify?section=vendors&highlight=${encodedId}`;
+        title = `[${companyCode}] New Vendor Account Request`;
+        body = `${params.partyName} (${params.ifscCode}) submitted for bank detail verification.`;
+        actionLabel = 'Verify Vendor';
+        recipientIds = activeProfiles
+          .filter((p) => p.id !== params.actorId && p.role === 'VERIFIER' && hasCompanyAccess(p))
+          .map((p) => p.id);
+        break;
+      case 'VENDOR_REQUEST_VERIFIED':
+        targetUrl = `/approvals?section=vendors&highlight=${encodedId}`;
+        title = `[${companyCode}] Vendor Account Pending Approval`;
+        body = `${params.partyName} (${params.ifscCode}) verified and awaiting Owner approval.`;
+        actionLabel = 'Approve Vendor';
+        recipientIds = activeProfiles
+          .filter((p) => p.id !== params.actorId && p.role === 'APPROVER' && hasCompanyAccess(p))
+          .map((p) => p.id);
+        break;
+      case 'VENDOR_REQUEST_APPROVED':
+        targetUrl = `/vendors?tab=approvals&highlight=${encodedId}`;
+        title = `[${companyCode}] Vendor Approved — Create in Bank`;
+        body = `${params.partyName} (${params.ifscCode}) — Vendor account approved by Owner — create beneficiary in bank & mark created.`;
+        actionLabel = 'Create & Activate';
+        recipientIds = activeProfiles
+          .filter((p) => p.id !== params.actorId && p.role === 'PREPARER' && hasCompanyAccess(p))
+          .map((p) => p.id);
+        break;
+      case 'VENDOR_REQUEST_REJECTED':
+        targetUrl = `/vendors?tab=approvals&highlight=${encodedId}`;
+        title = `[${companyCode}] Vendor Account Request Returned`;
+        body = `${params.partyName} (${params.ifscCode}) was rejected${
+          params.reason ? `: "${params.reason}"` : '.'
+        }`;
+        actionLabel = 'Fix & Resubmit';
+        if (params.createdById && params.createdById !== params.actorId) {
+          recipientIds = activeProfiles
+            .filter((p) => p.id === params.createdById && hasCompanyAccess(p))
+            .map((p) => p.id);
+        }
+        break;
+    }
+
+    if (recipientIds.length === 0) {
+      return;
+    }
+
+    const rowsToInsert = recipientIds.map((recipientId) => ({
+      company_id: params.companyId,
+      recipient_user_id: recipientId,
+      payment_item_id: null,
+      payment_request_id: null,
+      vendor_request_id: params.vendorRequestId,
+      action_url: targetUrl,
+      event_type: params.eventType,
+      title,
+      body,
+      is_read: false,
+    }));
+
+    const { error: insertError } = await admin
+      .from('notifications')
+      .insert(rowsToInsert);
+
+    if (insertError) {
+      console.warn('[Notifications] Vendor request insert error:', insertError.message);
+    }
+
+    const pushTag = `pd-${params.eventType.toLowerCase()}-${params.vendorRequestId}`;
+
+    await Promise.race([
+      sendPushToUsers(recipientIds, {
+        title,
+        body,
+        url: targetUrl,
+        priority: 'urgent',
+        actionLabel,
+        tag: pushTag,
+      }),
+      new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+    ]);
+  } catch (err) {
+    console.warn('[Notifications] Non-blocking vendor request dispatch failed:', err);
+  }
+}
+
+/**
  * Automatically marks pending workflow notifications as read when the underlying
  * action is completed directly in the app without clicking the notification first.
  * Non-blocking: logs warnings without ever failing parent financial transitions.
@@ -193,6 +345,7 @@ export async function resolveActionNotifications(params: {
   eventTypes: NotificationEvent[];
   paymentItemIds?: string[];
   paymentRequestIds?: string[];
+  vendorRequestIds?: string[];
   clearAllCompanyForEvents?: boolean;
   actionUrlContains?: string;
 }): Promise<void> {
@@ -212,6 +365,9 @@ export async function resolveActionNotifications(params: {
     const cleanRequestIds = Array.from(
       new Set((params.paymentRequestIds || []).filter(Boolean))
     );
+    const cleanVendorRequestIds = Array.from(
+      new Set((params.vendorRequestIds || []).filter(Boolean))
+    );
     const urlFragment = (params.actionUrlContains || '').trim();
 
     let query = admin
@@ -225,6 +381,8 @@ export async function resolveActionNotifications(params: {
       query = query.in('payment_item_id', cleanItemIds);
     } else if (cleanRequestIds.length > 0) {
       query = query.in('payment_request_id', cleanRequestIds);
+    } else if (cleanVendorRequestIds.length > 0) {
+      query = query.in('vendor_request_id', cleanVendorRequestIds);
     } else if (urlFragment) {
       query = query.ilike('action_url', `%${urlFragment}%`);
     } else if (params.clearAllCompanyForEvents === true) {

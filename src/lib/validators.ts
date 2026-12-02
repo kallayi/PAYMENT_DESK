@@ -146,6 +146,34 @@ export const leanVendorSchema = z.object({
 
 export type LeanVendorInput = z.infer<typeof leanVendorSchema>;
 
+// Vendor Account Creation Approval Request Schemas (reuses leanVendorSchema rules)
+export const vendorAccountRequestSchema = leanVendorSchema;
+
+export type VendorAccountRequestInput = z.infer<typeof vendorAccountRequestSchema>;
+
+export const rejectVendorAccountRequestSchema = z.object({
+  request_id: z.string().uuid('Valid vendor request ID is required'),
+  rejection_reason: z
+    .string()
+    .trim()
+    .min(2, 'Rejection reason must be at least 2 characters')
+    .max(500, 'Rejection reason must be 500 characters or fewer'),
+});
+
+export type RejectVendorAccountRequestInput = z.infer<typeof rejectVendorAccountRequestSchema>;
+
+export const markVendorAccountCreatedSchema = z.object({
+  request_id: z.string().uuid('Valid vendor request ID is required'),
+  bank_beneficiary_code: z
+    .string()
+    .trim()
+    .max(60, 'Bank beneficiary code must be 60 characters or fewer')
+    .optional()
+    .nullable(),
+});
+
+export type MarkVendorAccountCreatedInput = z.infer<typeof markVendorAccountCreatedSchema>;
+
 // General Vendor Input Schema (supports both lean form and quick-add)
 export const vendorSchema = z.object({
   company_id: z.string().uuid().optional(),

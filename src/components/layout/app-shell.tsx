@@ -37,6 +37,7 @@ interface AppShellProps {
   profile: Profile;
   pendingCount?: number;
   pendingRequestsCount?: number;
+  pendingVendorCount?: number;
   allowedCompanies?: Company[];
   activeCompany?: Company | null;
   initialNotifications?: Notification[];
@@ -86,7 +87,8 @@ function getNavItems(
   role: UserRole,
   pendingCount: number = 0,
   isAdmin: boolean = false,
-  pendingRequestsCount: number = 0
+  pendingRequestsCount: number = 0,
+  pendingVendorCount: number = 0
 ): NavItem[] {
   // 1. PREPARER: Payments, Requests, Tracker, Vendors, Reminders, History
   if (role === 'PREPARER') {
@@ -94,7 +96,7 @@ function getNavItems(
       { id: 'payments', label: 'Payments', href: '/payments', icon: Receipt, badge: pendingCount },
       { id: 'requests', label: 'Requests', href: '/requests', icon: Inbox, badge: pendingRequestsCount },
       { id: 'tracker', label: 'Tracker', href: '/tracker', icon: Activity },
-      { id: 'vendors', label: 'Vendors', href: '/vendors', icon: Building2 },
+      { id: 'vendors', label: 'Vendors', href: '/vendors', icon: Building2, badge: pendingVendorCount },
       { id: 'reminders', label: 'Reminders', href: '/reminders', icon: CalendarClock },
       { id: 'history', label: 'History', href: '/history', icon: Clock },
     ];
@@ -107,7 +109,7 @@ function getNavItems(
   // 2. VERIFIER: Verify Queue, Requests, Tracker, Vendors, Reminders, History
   if (role === 'VERIFIER') {
     const items: NavItem[] = [
-      { id: 'verify', label: 'Verify Queue', href: '/verify', icon: ShieldCheck, badge: pendingCount },
+      { id: 'verify', label: 'Verify Queue', href: '/verify', icon: ShieldCheck, badge: pendingCount + pendingVendorCount },
       { id: 'requests', label: 'Requests', href: '/requests', icon: Inbox, badge: pendingRequestsCount },
       { id: 'tracker', label: 'Tracker', href: '/tracker', icon: Activity },
       { id: 'vendors', label: 'Vendors', href: '/vendors', icon: Building2 },
@@ -123,7 +125,7 @@ function getNavItems(
   // 3. APPROVER: Approvals, Requests, Tracker, History
   if (role === 'APPROVER') {
     const items: NavItem[] = [
-      { id: 'approvals', label: 'Approvals', href: '/approvals', icon: CheckCircle2, badge: pendingCount },
+      { id: 'approvals', label: 'Approvals', href: '/approvals', icon: CheckCircle2, badge: pendingCount + pendingVendorCount },
       { id: 'requests', label: 'Requests', href: '/requests', icon: Inbox, badge: pendingRequestsCount },
       { id: 'tracker', label: 'Tracker', href: '/tracker', icon: Activity },
       { id: 'history', label: 'History', href: '/history', icon: Clock },
@@ -297,6 +299,7 @@ export function AppShell({
   profile,
   pendingCount = 0,
   pendingRequestsCount = 0,
+  pendingVendorCount = 0,
   allowedCompanies = [],
   activeCompany = null,
   initialNotifications = [],
@@ -316,7 +319,13 @@ export function AppShell({
   }, [activeCompanyCode]);
 
   const homePath = getRoleHomePath(profile.role, profile.is_admin);
-  const navItems = getNavItems(profile.role, pendingCount, profile.is_admin, pendingRequestsCount);
+  const navItems = getNavItems(
+    profile.role,
+    pendingCount,
+    profile.is_admin,
+    pendingRequestsCount,
+    pendingVendorCount
+  );
   const mobileNavItems = getMobileNavItems(navItems);
   const roleDisplay = getRoleDisplay(profile.role);
   const pageTitle = getPageTitle(pathname, activeCompany?.name);

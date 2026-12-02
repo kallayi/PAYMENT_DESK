@@ -61,10 +61,14 @@ function resolveNotificationTargetUrl(
 ): string {
   const paymentId = item.payment_item_id || item.payment_id || null;
   const requestId = item.payment_request_id || null;
+  const vendorRequestId = item.vendor_request_id || null;
   const directUrl = (item.action_url || item.link || '').trim();
   if (directUrl) {
     if (directUrl.startsWith('/requests')) {
       return appendHighlightParam(directUrl, requestId || paymentId);
+    }
+    if (vendorRequestId) {
+      return appendHighlightParam(directUrl, vendorRequestId);
     }
     return appendHighlightParam(directUrl, paymentId);
   }
@@ -106,6 +110,13 @@ function resolveNotificationTargetUrl(
     case 'BANK_OTP_RELEASED':
       baseUrl = '/payments?tab=APPROVED';
       break;
+    case 'VENDOR_REQUEST_SUBMITTED':
+      return appendHighlightParam('/verify?section=vendors', vendorRequestId || paymentId);
+    case 'VENDOR_REQUEST_VERIFIED':
+      return appendHighlightParam('/approvals?section=vendors', vendorRequestId || paymentId);
+    case 'VENDOR_REQUEST_APPROVED':
+    case 'VENDOR_REQUEST_REJECTED':
+      return appendHighlightParam('/vendors?tab=approvals', vendorRequestId || paymentId);
     default:
       if (titleLower.includes('payment request')) {
         return appendHighlightParam('/requests', requestId || paymentId);
@@ -153,6 +164,10 @@ const URGENT_NOTIFICATION_EVENTS = new Set<string>([
   'BANK_OTP_READY',
   'BANK_OTP_RELEASED',
   'PAYMENT_REQUEST_CREATED',
+  'VENDOR_REQUEST_SUBMITTED',
+  'VENDOR_REQUEST_VERIFIED',
+  'VENDOR_REQUEST_APPROVED',
+  'VENDOR_REQUEST_REJECTED',
 ]);
 
 function getNotificationAlertPriority(
@@ -569,6 +584,7 @@ export function NotificationBell({
               type: 'CLOSE_RESOLVED_NOTIFICATIONS',
               paymentItemId: updatedNotif.payment_item_id || null,
               paymentRequestId: updatedNotif.payment_request_id || null,
+              vendorRequestId: updatedNotif.vendor_request_id || null,
               clearAll: nextUnreadEstimate === 0,
             });
           }
@@ -745,8 +761,8 @@ export function NotificationBell({
                 aria-label={isSoundMuted ? 'Unmute alert sound' : 'Mute alert sound'}
                 aria-pressed={isSoundMuted}
                 className={`p-1 rounded transition-colors cursor-pointer ${isSoundMuted
-                    ? 'text-[#7F1D1D] bg-[#7F1D1D]/10 hover:bg-[#7F1D1D]/15'
-                    : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200/60'
+                  ? 'text-[#7F1D1D] bg-[#7F1D1D]/10 hover:bg-[#7F1D1D]/15'
+                  : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200/60'
                   }`}
               >
                 {isSoundMuted ? (
@@ -770,22 +786,20 @@ export function NotificationBell({
             <button
               type="button"
               onClick={() => setViewFilter('unread')}
-              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold tabular-nums transition-colors cursor-pointer ${
-                viewFilter === 'unread'
+              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold tabular-nums transition-colors cursor-pointer ${viewFilter === 'unread'
                   ? 'bg-[#7F1D1D] text-white shadow-xs'
                   : 'text-slate-600 hover:bg-slate-100'
-              }`}
+                }`}
             >
               Unread ({unreadCount})
             </button>
             <button
               type="button"
               onClick={() => setViewFilter('all')}
-              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold tabular-nums transition-colors cursor-pointer ${
-                viewFilter === 'all'
+              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold tabular-nums transition-colors cursor-pointer ${viewFilter === 'all'
                   ? 'bg-[#7F1D1D] text-white shadow-xs'
                   : 'text-slate-600 hover:bg-slate-100'
-              }`}
+                }`}
             >
               All ({notifications.length})
             </button>

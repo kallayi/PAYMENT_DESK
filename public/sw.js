@@ -197,7 +197,10 @@ self.addEventListener('message', (event) => {
           const matchesRequest =
             data.paymentRequestId &&
             targetUrl.includes(String(data.paymentRequestId));
-          if (matchesItem || matchesRequest) {
+          const matchesVendorRequest =
+            data.vendorRequestId &&
+            targetUrl.includes(String(data.vendorRequestId));
+          if (matchesItem || matchesRequest || matchesVendorRequest) {
             n.close();
           }
         }

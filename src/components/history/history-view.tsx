@@ -1128,8 +1128,8 @@ export function HistoryView({
                   type="button"
                   onClick={() => setReceiptFilter(pill.id)}
                   className={`min-h-[34px] px-2.5 py-1 rounded-full border text-[11px] font-semibold tabular-nums transition-colors cursor-pointer ${receiptFilter === pill.id
-                      ? pill.activeClass
-                      : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                    ? pill.activeClass
+                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
                     }`}
                 >
                   {pill.label}

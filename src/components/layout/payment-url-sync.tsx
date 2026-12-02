@@ -5,17 +5,22 @@ import { Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 
 interface PaymentUrlSyncInnerProps {
-  onParams: (params: { tab: string | null; highlightId: string | null }) => void;
+  onParams: (params: {
+    tab: string | null;
+    section: string | null;
+    highlightId: string | null;
+  }) => void;
 }
 
 function PaymentUrlSyncInner({ onParams }: PaymentUrlSyncInnerProps) {
   const searchParams = useSearchParams();
   const tab = searchParams.get('tab');
+  const section = searchParams.get('section');
   const highlightId = searchParams.get('highlight');
 
   React.useEffect(() => {
-    onParams({ tab, highlightId });
-  }, [tab, highlightId, onParams]);
+    onParams({ tab, section, highlightId });
+  }, [tab, section, highlightId, onParams]);
 
   return null;
 }
@@ -48,7 +53,9 @@ export function usePaymentHighlight() {
     const scrollTimer = setTimeout(() => {
       try {
         const candidates = Array.from(
-          document.querySelectorAll<HTMLElement>(`[data-payment-id="${targetId}"]`)
+          document.querySelectorAll<HTMLElement>(
+            `[data-payment-id="${targetId}"], [data-vendor-request-id="${targetId}"]`
+          )
         );
         const visibleEl =
           candidates.find((el) => el.offsetParent !== null) || candidates[0];

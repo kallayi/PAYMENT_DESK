@@ -25,6 +25,7 @@ import { toast } from 'sonner';
 import { OwnerApprovalCard } from '@/components/payments/owner-approval-card';
 import { PaymentDetailDrawer } from '@/components/payments/payment-detail-drawer';
 import { PaymentUrlSync, usePaymentHighlight } from '@/components/layout/payment-url-sync';
+import { VendorApprovalsPanel } from '@/components/vendors/vendor-approvals-panel';
 import {
   Dialog,
   DialogContent,
@@ -44,13 +45,25 @@ import {
 } from '@/actions/payments';
 import { getSignedFileUrl } from '@/actions/storage';
 import { formatHumanDate, formatINR, formatShortDate } from '@/lib/format';
-import type { CompanyBank, PaymentItem, PaymentMode } from '@/types/database';
+import type {
+  CompanyBank,
+  PaymentItem,
+  PaymentMode,
+  UserRole,
+  VendorAccountRequest,
+} from '@/types/database';
 
 interface OwnerApprovalsViewProps {
   initialPayments: PaymentItem[];
+  initialVendorRequests?: VendorAccountRequest[];
   banks: CompanyBank[];
   companyName?: string;
+  userRole?: UserRole;
+  isAdmin?: boolean;
+  currentUserId?: string;
 }
+
+type ApprovalsWorkspaceSection = 'PAYMENTS' | 'VENDORS';
 
 type ApproverTab =
   | 'PENDING_APPROVAL'
@@ -60,8 +73,12 @@ type ApproverTab =
 
 export function OwnerApprovalsView({
   initialPayments,
+  initialVendorRequests = [],
   banks,
   companyName = 'INDFURN',
+  userRole = 'APPROVER',
+  isAdmin = false,
+  currentUserId = '',
 }: OwnerApprovalsViewProps) {
   const router = useRouter();
   const [, startRefreshTransition] = React.useTransition();
@@ -72,6 +89,10 @@ export function OwnerApprovalsView({
   }, [router]);
 
   const [payments, setPayments] = React.useState<PaymentItem[]>(initialPayments);
+  const [vendorRequests, setVendorRequests] =
+    React.useState<VendorAccountRequest[]>(initialVendorRequests);
+  const [activeSection, setActiveSection] =
+    React.useState<ApprovalsWorkspaceSection>('PAYMENTS');
   const [activeTab, setActiveTab] = React.useState<ApproverTab>('PENDING_APPROVAL');
 
   // Search & Filter state
@@ -101,14 +122,41 @@ export function OwnerApprovalsView({
   const { highlightedId, triggerHighlight } = usePaymentHighlight();
   const paymentsRef = React.useRef(payments);
   paymentsRef.current = payments;
+  const vendorRequestsRef = React.useRef(vendorRequests);
+  vendorRequestsRef.current = vendorRequests;
 
   const handleUrlParams = React.useCallback(
-    ({ tab, highlightId }: { tab: string | null; highlightId: string | null }) => {
+    ({
+      tab,
+      section,
+      highlightId,
+    }: {
+      tab: string | null;
+      section: string | null;
+      highlightId: string | null;
+    }) => {
+      if (section?.toLowerCase() === 'vendors') {
+        setActiveSection('VENDORS');
+        if (highlightId) triggerHighlight(highlightId);
+        return;
+      }
+
+      if (highlightId && vendorRequestsRef.current.some((r) => r.id === highlightId)) {
+        setActiveSection('VENDORS');
+        triggerHighlight(highlightId);
+        return;
+      }
+
+      if (section?.toLowerCase() === 'payments') {
+        setActiveSection('PAYMENTS');
+      }
+
       const normalizedTab = tab?.toUpperCase() || null;
       if (
         normalizedTab &&
         ['PENDING_APPROVAL', 'ON_HOLD', 'PENDING_VERIFICATION', 'APPROVED'].includes(normalizedTab)
       ) {
+        setActiveSection('PAYMENTS');
         setActiveTab(normalizedTab as ApproverTab);
       } else if (highlightId) {
         const target = paymentsRef.current.find((p) => p.id === highlightId);
@@ -116,6 +164,7 @@ export function OwnerApprovalsView({
           target &&
           ['PENDING_APPROVAL', 'ON_HOLD', 'PENDING_VERIFICATION', 'APPROVED'].includes(target.status)
         ) {
+          setActiveSection('PAYMENTS');
           setActiveTab(target.status as ApproverTab);
         }
       }
@@ -131,6 +180,15 @@ export function OwnerApprovalsView({
   React.useEffect(() => {
     setPayments(initialPayments);
   }, [initialPayments]);
+
+  React.useEffect(() => {
+    setVendorRequests(initialVendorRequests);
+  }, [initialVendorRequests]);
+
+  const pendingVendorApprovalCount = React.useMemo(
+    () => vendorRequests.filter((r) => r.status === 'PENDING_APPROVAL').length,
+    [vendorRequests]
+  );
 
   // Clear selections when tab changes
   React.useEffect(() => {
@@ -592,6 +650,72 @@ export function OwnerApprovalsView({
           </p>
         </div>
       </div>
+
+      {/* TOP WORKSPACE SWITCHER: Payment Approvals | Vendor Accounts */}
+      <div className="flex items-center gap-1.5 border-b border-slate-200 pb-2 overflow-x-auto scrollbar-none">
+        <button
+          type="button"
+          onClick={() => setActiveSection('PAYMENTS')}
+          className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap inline-flex items-center gap-2 transition-colors shrink-0 cursor-pointer ${
+            activeSection === 'PAYMENTS'
+              ? 'bg-brand text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          <CheckCircle2 className="w-3.5 h-3.5" />
+          <span>Payment Approvals</span>
+          <span
+            className={`tabular-nums text-[11px] px-1.5 py-0.5 rounded-full ${
+              activeSection === 'PAYMENTS'
+                ? 'bg-white/20 text-white'
+                : pendingApprovalItems.length > 0
+                  ? 'bg-rose-100 text-brand'
+                  : 'bg-slate-100 text-slate-700'
+            }`}
+          >
+            {pendingApprovalItems.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSection('VENDORS')}
+          className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap inline-flex items-center gap-2 transition-colors shrink-0 cursor-pointer ${
+            activeSection === 'VENDORS'
+              ? 'bg-brand text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          <Building2 className="w-3.5 h-3.5" />
+          <span>Vendor Accounts</span>
+          <span
+            className={`tabular-nums text-[11px] px-1.5 py-0.5 rounded-full ${
+              activeSection === 'VENDORS'
+                ? 'bg-white/20 text-white'
+                : pendingVendorApprovalCount > 0
+                  ? 'bg-amber-100 text-amber-800'
+                  : 'bg-slate-100 text-slate-700'
+            }`}
+          >
+            {pendingVendorApprovalCount}
+          </span>
+        </button>
+      </div>
+
+      {activeSection === 'VENDORS' ? (
+        <VendorApprovalsPanel
+          requests={vendorRequests}
+          onRequestsChange={setVendorRequests}
+          userRole={userRole}
+          isAdmin={isAdmin}
+          currentUserId={currentUserId}
+          activeCompanyName={companyName}
+          highlightedId={highlightedId}
+          defaultFilter="ACTION_NEEDED"
+          showNewRequestButton={isAdmin}
+        />
+      ) : (
+        <>
 
       {/* 4-CARD FINANCIAL OVERVIEW STRIP (Compact 2x2 on Mobile) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
@@ -1106,6 +1230,8 @@ export function OwnerApprovalsView({
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
 
       {/* REJECT MODAL */}

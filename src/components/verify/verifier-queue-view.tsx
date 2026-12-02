@@ -35,13 +35,26 @@ import { getSignedFileUrl } from '@/actions/storage';
 import { formatINR, formatINRInWords, formatHumanDate, formatShortDate, formatActionTimestamp } from '@/lib/format';
 import { BankBadge, PaymentModeBadge } from '@/components/payments/payment-status-badge';
 import { PaymentUrlSync, usePaymentHighlight } from '@/components/layout/payment-url-sync';
-import type { PaymentItem, CompanyBank, PaymentMode } from '@/types/database';
+import { VendorApprovalsPanel } from '@/components/vendors/vendor-approvals-panel';
+import type {
+  PaymentItem,
+  CompanyBank,
+  PaymentMode,
+  UserRole,
+  VendorAccountRequest,
+} from '@/types/database';
 
 interface VerifierQueueViewProps {
   initialPayments: PaymentItem[];
+  initialVendorRequests?: VendorAccountRequest[];
   companyName: string;
   banks?: CompanyBank[];
+  userRole?: UserRole;
+  isAdmin?: boolean;
+  currentUserId?: string;
 }
+
+type VerifySection = 'PAYMENTS' | 'VENDORS';
 
 function isOverdue(dueDateStr: string): boolean {
   if (!dueDateStr) return false;
@@ -51,8 +64,12 @@ function isOverdue(dueDateStr: string): boolean {
 
 export function VerifierQueueView({
   initialPayments,
+  initialVendorRequests = [],
   companyName,
   banks = [],
+  userRole = 'VERIFIER',
+  isAdmin = false,
+  currentUserId = '',
 }: VerifierQueueViewProps) {
   const router = useRouter();
   const [, startRefreshTransition] = React.useTransition();
@@ -63,6 +80,9 @@ export function VerifierQueueView({
   }, [router]);
 
   const [payments, setPayments] = React.useState<PaymentItem[]>(initialPayments);
+  const [vendorRequests, setVendorRequests] =
+    React.useState<VendorAccountRequest[]>(initialVendorRequests);
+  const [activeSection, setActiveSection] = React.useState<VerifySection>('PAYMENTS');
   const [searchQuery, setSearchQuery] = React.useState<string>('');
   const [showOverdueOnly, setShowOverdueOnly] = React.useState<boolean>(false);
   const [modeFilter, setModeFilter] = React.useState<'ALL' | PaymentMode>('ALL');
@@ -77,9 +97,29 @@ export function VerifierQueueView({
   const [rejectionReason, setRejectionReason] = React.useState<string>('');
   const [isRejecting, setIsRejecting] = React.useState<boolean>(false);
 
+  const vendorRequestsRef = React.useRef(vendorRequests);
+  vendorRequestsRef.current = vendorRequests;
+
   const { highlightedId, triggerHighlight } = usePaymentHighlight();
   const handleUrlParams = React.useCallback(
-    ({ highlightId }: { tab: string | null; highlightId: string | null }) => {
+    ({
+      section,
+      highlightId,
+    }: {
+      tab: string | null;
+      section: string | null;
+      highlightId: string | null;
+    }) => {
+      if (section?.toLowerCase() === 'vendors') {
+        setActiveSection('VENDORS');
+      } else if (
+        highlightId &&
+        vendorRequestsRef.current.some((r) => r.id === highlightId)
+      ) {
+        setActiveSection('VENDORS');
+      } else if (section?.toLowerCase() === 'payments') {
+        setActiveSection('PAYMENTS');
+      }
       if (highlightId) triggerHighlight(highlightId);
     },
     [triggerHighlight]
@@ -88,6 +128,15 @@ export function VerifierQueueView({
   React.useEffect(() => {
     setPayments(initialPayments);
   }, [initialPayments]);
+
+  React.useEffect(() => {
+    setVendorRequests(initialVendorRequests);
+  }, [initialVendorRequests]);
+
+  const pendingVendorVerifyCount = React.useMemo(
+    () => vendorRequests.filter((r) => r.status === 'PENDING_VERIFICATION').length,
+    [vendorRequests]
+  );
 
   // Handle Verify & Forward (Optimistic UI)
   const handleVerify = async (item: PaymentItem) => {
@@ -216,6 +265,72 @@ export function VerifierQueueView({
         </div>
       </div>
 
+      {/* Top Queue Switcher: Payment Bills | Vendor Accounts */}
+      <div className="flex items-center gap-1.5 border-b border-slate-200 pb-2 overflow-x-auto scrollbar-none">
+        <button
+          type="button"
+          onClick={() => setActiveSection('PAYMENTS')}
+          className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap inline-flex items-center gap-2 transition-colors shrink-0 cursor-pointer ${
+            activeSection === 'PAYMENTS'
+              ? 'bg-brand text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          <ShieldCheck className="w-3.5 h-3.5" />
+          <span>Payment Bills</span>
+          <span
+            className={`tabular-nums text-[11px] px-1.5 py-0.5 rounded-full ${
+              activeSection === 'PAYMENTS'
+                ? 'bg-white/20 text-white'
+                : totalItems > 0
+                  ? 'bg-amber-100 text-amber-800'
+                  : 'bg-slate-100 text-slate-700'
+            }`}
+          >
+            {totalItems}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSection('VENDORS')}
+          className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap inline-flex items-center gap-2 transition-colors shrink-0 cursor-pointer ${
+            activeSection === 'VENDORS'
+              ? 'bg-brand text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          <Building2 className="w-3.5 h-3.5" />
+          <span>Vendor Accounts</span>
+          <span
+            className={`tabular-nums text-[11px] px-1.5 py-0.5 rounded-full ${
+              activeSection === 'VENDORS'
+                ? 'bg-white/20 text-white'
+                : pendingVendorVerifyCount > 0
+                  ? 'bg-amber-100 text-amber-800'
+                  : 'bg-slate-100 text-slate-700'
+            }`}
+          >
+            {pendingVendorVerifyCount}
+          </span>
+        </button>
+      </div>
+
+      {activeSection === 'VENDORS' ? (
+        <VendorApprovalsPanel
+          requests={vendorRequests}
+          onRequestsChange={setVendorRequests}
+          userRole={userRole}
+          isAdmin={isAdmin}
+          currentUserId={currentUserId}
+          activeCompanyName={companyName}
+          highlightedId={highlightedId}
+          defaultFilter="PENDING_VERIFICATION"
+          showNewRequestButton={userRole === 'VERIFIER' || isAdmin}
+        />
+      ) : (
+        <>
+
       {/* KPI Overview Strip */}
       <div className="space-y-2.5">
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
@@ -223,11 +338,10 @@ export function VerifierQueueView({
             type="button"
             onClick={() => setShowBankSplit((prev) => !prev)}
             aria-expanded={showBankSplit}
-            className={`text-left p-3 sm:p-4 rounded-xl border bg-white shadow-sm flex items-center justify-between gap-2 transition-colors cursor-pointer min-w-0 ${
-              showBankSplit
+            className={`text-left p-3 sm:p-4 rounded-xl border bg-white shadow-sm flex items-center justify-between gap-2 transition-colors cursor-pointer min-w-0 ${showBankSplit
                 ? 'border-emerald-300 ring-1 ring-emerald-200 bg-emerald-50/30'
                 : 'border-slate-200 hover:border-emerald-200 hover:bg-slate-50/50'
-            }`}
+              }`}
           >
             <div className="min-w-0">
               <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider truncate">
@@ -331,11 +445,11 @@ export function VerifierQueueView({
                   const updaterName = b.balance_updater?.full_name;
                   const updatedLabel = b.balance_updated_at
                     ? new Date(b.balance_updated_at).toLocaleString('en-IN', {
-                        day: '2-digit',
-                        month: 'short',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })
+                      day: '2-digit',
+                      month: 'short',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })
                     : null;
 
                   return (
@@ -384,8 +498,8 @@ export function VerifierQueueView({
             type="button"
             onClick={() => setShowOverdueOnly(false)}
             className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${!showOverdueOnly
-                ? 'bg-slate-900 text-white shadow-sm'
-                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+              ? 'bg-slate-900 text-white shadow-sm'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
               }`}
           >
             All Pending ({totalItems})
@@ -394,8 +508,8 @@ export function VerifierQueueView({
             type="button"
             onClick={() => setShowOverdueOnly(true)}
             className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer ${showOverdueOnly
-                ? 'bg-rose-600 text-white shadow-sm'
-                : 'bg-white border border-slate-200 text-rose-700 hover:bg-rose-50'
+              ? 'bg-rose-600 text-white shadow-sm'
+              : 'bg-white border border-slate-200 text-rose-700 hover:bg-rose-50'
               }`}
           >
             <AlertTriangle className="w-3.5 h-3.5" />
@@ -414,11 +528,10 @@ export function VerifierQueueView({
                 key={pill.id}
                 type="button"
                 onClick={() => setModeFilter(pill.id)}
-                className={`min-h-[34px] px-2.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
-                  modeFilter === pill.id
+                className={`min-h-[34px] px-2.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${modeFilter === pill.id
                     ? 'bg-white text-slate-900 shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
-                }`}
+                  }`}
               >
                 {pill.label}
               </button>
@@ -756,6 +869,8 @@ export function VerifierQueueView({
             })}
           </div>
         </div>
+      )}
+        </>
       )}
 
       {/* Return / Reject Modal */}

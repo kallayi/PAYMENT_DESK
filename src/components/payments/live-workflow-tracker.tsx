@@ -352,26 +352,23 @@ export function LiveWorkflowTracker({
               key={chip.id}
               type="button"
               onClick={() => setStageFilter(chip.id)}
-              className={`min-h-[38px] px-3 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap inline-flex items-center gap-2 transition-colors cursor-pointer shrink-0 ${
-                isSelected
+              className={`min-h-[38px] px-3 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap inline-flex items-center gap-2 transition-colors cursor-pointer shrink-0 ${isSelected
                   ? 'bg-brand text-white border-brand shadow-sm'
                   : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300'
-              }`}
+                }`}
             >
               <span>{chip.label}</span>
               <span
-                className={`tabular-nums text-[11px] px-1.5 py-0.2 rounded-full font-bold ${
-                  isSelected
+                className={`tabular-nums text-[11px] px-1.5 py-0.2 rounded-full font-bold ${isSelected
                     ? 'bg-white/20 text-white'
                     : 'bg-slate-100 text-slate-700'
-                }`}
+                  }`}
               >
                 {chip.count}
               </span>
               <span
-                className={`tabular-nums text-[11px] font-medium ${
-                  isSelected ? 'text-white/90' : 'text-slate-500'
-                }`}
+                className={`tabular-nums text-[11px] font-medium ${isSelected ? 'text-white/90' : 'text-slate-500'
+                  }`}
               >
                 {formatINR(chip.total)}
               </span>
@@ -417,11 +414,10 @@ export function LiveWorkflowTracker({
                 key={pill.id}
                 type="button"
                 onClick={() => setModeFilter(pill.id)}
-                className={`min-h-[32px] px-2.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                  modeFilter === pill.id
+                className={`min-h-[32px] px-2.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${modeFilter === pill.id
                     ? 'bg-white text-slate-900 shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
-                }`}
+                  }`}
               >
                 {pill.label}
               </button>
@@ -556,15 +552,14 @@ export function LiveWorkflowTracker({
                         <div key={step.title} className="relative flex flex-col min-w-0">
                           <div className="flex items-center gap-1.5">
                             <span
-                              className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 ${
-                                isDone
+                              className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 ${isDone
                                   ? 'bg-emerald-600 text-white'
                                   : isPaused
                                     ? 'bg-amber-500 text-white'
                                     : isActive
                                       ? 'bg-brand text-white ring-4 ring-brand/15 animate-pulse'
                                       : 'bg-slate-100 text-slate-400 border border-slate-200'
-                              }`}
+                                }`}
                             >
                               {isDone ? (
                                 <Check className="w-3 h-3" />
@@ -577,22 +572,20 @@ export function LiveWorkflowTracker({
 
                             {idx < steps.length - 1 && (
                               <div
-                                className={`h-[2px] flex-1 rounded-full ${
-                                  isDone ? 'bg-emerald-500/60' : 'bg-slate-200'
-                                }`}
+                                className={`h-[2px] flex-1 rounded-full ${isDone ? 'bg-emerald-500/60' : 'bg-slate-200'
+                                  }`}
                               />
                             )}
                           </div>
 
                           <div className="mt-1.5 min-w-0 pr-1">
                             <div
-                              className={`text-[11px] sm:text-xs font-semibold truncate ${
-                                isDone
+                              className={`text-[11px] sm:text-xs font-semibold truncate ${isDone
                                   ? 'text-slate-900'
                                   : isActive || isPaused
                                     ? 'text-brand font-bold'
                                     : 'text-slate-400'
-                              }`}
+                                }`}
                             >
                               {step.title}
                             </div>

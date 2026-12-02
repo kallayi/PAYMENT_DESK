@@ -1,14 +1,19 @@
 'use client';
 
 import * as React from 'react';
-import { Plus, Search, Edit2, Loader2, Building2, Download, Upload } from 'lucide-react';
+import { Plus, Search, Edit2, Loader2, Building2, Download, Upload, ShieldCheck } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from 'sonner';
 import { createVendor, updateVendor, toggleVendorActive } from '@/actions/vendors';
 import { VendorImportModal } from '@/components/vendors/vendor-import-modal';
+import {
+  VendorApprovalsPanel,
+  VendorAccountRequestModal,
+} from '@/components/vendors/vendor-approvals-panel';
+import { PaymentUrlSync, usePaymentHighlight } from '@/components/layout/payment-url-sync';
 import { leanVendorSchema, type LeanVendorInput } from '@/lib/validators';
-import type { Company, Vendor } from '@/types/database';
+import type { Company, UserRole, Vendor, VendorAccountRequest } from '@/types/database';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -24,9 +29,15 @@ import {
 
 interface VendorManagementProps {
   initialVendors: Vendor[];
+  initialVendorRequests?: VendorAccountRequest[];
   activeCompany?: Company | null;
   canManage?: boolean;
+  userRole?: UserRole;
+  isAdmin?: boolean;
+  currentUserId?: string;
 }
+
+type VendorMainTab = 'directory' | 'approvals';
 
 function getBankChip(ifsc: string | null | undefined) {
   if (!ifsc || ifsc.length < 4) return null;
@@ -48,20 +59,58 @@ function getBankChip(ifsc: string | null | undefined) {
 
 export function VendorManagement({
   initialVendors,
+  initialVendorRequests = [],
   activeCompany = null,
   canManage = true,
+  userRole = 'PREPARER',
+  isAdmin = false,
+  currentUserId = '',
 }: VendorManagementProps) {
   const [vendors, setVendors] = React.useState<Vendor[]>(initialVendors);
+  const [vendorRequests, setVendorRequests] =
+    React.useState<VendorAccountRequest[]>(initialVendorRequests);
+  const [activeTab, setActiveTab] = React.useState<VendorMainTab>('directory');
   const [search, setSearch] = React.useState('');
   const [isAddModalOpen, setIsAddModalOpen] = React.useState(false);
+  const [isRequestModalOpen, setIsRequestModalOpen] = React.useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = React.useState(false);
   const [isExportingExcel, setIsExportingExcel] = React.useState(false);
   const [editingVendor, setEditingVendor] = React.useState<Vendor | null>(null);
   const [isPending, startTransition] = React.useTransition();
 
+  const { highlightedId, triggerHighlight } = usePaymentHighlight();
+  const handleUrlParams = React.useCallback(
+    ({ tab, highlightId }: { tab: string | null; section: string | null; highlightId: string | null }) => {
+      if (tab?.toLowerCase() === 'approvals') {
+        setActiveTab('approvals');
+      } else if (highlightId) {
+        setActiveTab('approvals');
+      }
+      if (highlightId) {
+        triggerHighlight(highlightId);
+      }
+    },
+    [triggerHighlight]
+  );
+
   React.useEffect(() => {
     setVendors(initialVendors);
   }, [initialVendors]);
+
+  React.useEffect(() => {
+    setVendorRequests(initialVendorRequests);
+  }, [initialVendorRequests]);
+
+  const openApprovalCount = React.useMemo(
+    () =>
+      vendorRequests.filter((r) =>
+        ['PENDING_VERIFICATION', 'PENDING_APPROVAL', 'APPROVED'].includes(r.status)
+      ).length,
+    [vendorRequests]
+  );
+
+  const canRequestVendor =
+    userRole === 'PREPARER' || userRole === 'VERIFIER' || isAdmin;
 
   // React Hook Form for Add Vendor
   const addForm = useForm<LeanVendorInput>({
@@ -215,8 +264,10 @@ export function VendorManagement({
 
   return (
     <div>
+      <PaymentUrlSync onParams={handleUrlParams} />
+
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 sm:mb-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
         <div className="hidden sm:block">
           <div className="flex items-center gap-2 flex-wrap">
             <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900">Vendor Master</h1>
@@ -227,50 +278,143 @@ export function VendorManagement({
             )}
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Beneficiary master for payment vouchers and bank bulk upload exports.
+            Beneficiary master, bank bulk upload exports, and new vendor account approval workflow.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={handleExportExcel}
-            disabled={isExportingExcel}
-            className="flex-1 sm:flex-initial min-h-[40px] px-3.5 rounded-lg border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm transition-colors cursor-pointer"
-          >
-            {isExportingExcel ? (
-              <Loader2 className="w-4 h-4 animate-spin text-slate-500" />
-            ) : (
-              <Upload className="w-4 h-4 text-slate-500" />
-            )}
-            <span>Export Excel</span>
-          </Button>
+        {activeTab === 'directory' && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleExportExcel}
+              disabled={isExportingExcel}
+              className="flex-1 sm:flex-initial min-h-[40px] px-3.5 rounded-lg border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+            >
+              {isExportingExcel ? (
+                <Loader2 className="w-4 h-4 animate-spin text-slate-500" />
+              ) : (
+                <Upload className="w-4 h-4 text-slate-500" />
+              )}
+              <span>Export Excel</span>
+            </Button>
 
-          {canManage && (
-            <>
+            {canManage && (
               <Button
                 type="button"
                 variant="outline"
                 onClick={() => setIsImportModalOpen(true)}
                 className="flex-1 sm:flex-initial min-h-[40px] px-3.5 rounded-lg border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm transition-colors cursor-pointer"
               >
-                <Download className="w-4 h-4 text-[#7F1D1D]" />
+                <Download className="w-4 h-4 text-brand" />
                 <span>Import Excel</span>
               </Button>
+            )}
 
+            {canRequestVendor && (
+              <Button
+                type="button"
+                variant={isAdmin ? 'outline' : 'default'}
+                onClick={() => setIsRequestModalOpen(true)}
+                className={
+                  isAdmin
+                    ? 'w-full sm:w-auto min-h-[40px] px-3.5 rounded-lg border-brand text-brand hover:bg-brand-tint text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm transition-colors cursor-pointer shrink-0'
+                    : 'w-full sm:w-auto min-h-[42px] sm:min-h-[40px] px-4 rounded-lg bg-brand hover:bg-brand-hover text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm transition-colors cursor-pointer shrink-0'
+                }
+              >
+                <Plus className="w-4 h-4" />
+                <span>Request New Vendor</span>
+              </Button>
+            )}
+
+            {isAdmin && (
               <Button
                 type="button"
                 onClick={openCreateModal}
-                className="w-full sm:w-auto min-h-[42px] sm:min-h-[40px] px-4 rounded-lg bg-[#7F1D1D] hover:bg-[#991B1B] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm transition-colors cursor-pointer shrink-0"
+                className="w-full sm:w-auto min-h-[42px] sm:min-h-[40px] px-4 rounded-lg bg-brand hover:bg-brand-hover text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm transition-colors cursor-pointer shrink-0"
               >
                 <Plus className="w-4 h-4" />
                 <span>Add Vendor</span>
               </Button>
-            </>
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </div>
+
+      {/* Top 2-Tab Switcher: Vendor Directory | Account Approvals */}
+      <div className="flex items-center gap-1.5 border-b border-slate-200 pb-2 mb-4 overflow-x-auto scrollbar-none">
+        <button
+          type="button"
+          onClick={() => setActiveTab('directory')}
+          className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap inline-flex items-center gap-2 transition-colors shrink-0 cursor-pointer ${
+            activeTab === 'directory'
+              ? 'bg-brand text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          <Building2 className="w-3.5 h-3.5" />
+          <span>Vendor Directory</span>
+          <span
+            className={`tabular-nums text-[11px] px-1.5 py-0.5 rounded-full ${
+              activeTab === 'directory'
+                ? 'bg-white/20 text-white'
+                : 'bg-slate-100 text-slate-700'
+            }`}
+          >
+            {vendors.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('approvals')}
+          className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap inline-flex items-center gap-2 transition-colors shrink-0 cursor-pointer ${
+            activeTab === 'approvals'
+              ? 'bg-brand text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          <ShieldCheck className="w-3.5 h-3.5" />
+          <span>Account Approvals</span>
+          <span
+            className={`tabular-nums text-[11px] px-1.5 py-0.5 rounded-full ${
+              activeTab === 'approvals'
+                ? 'bg-white/20 text-white'
+                : openApprovalCount > 0
+                  ? 'bg-amber-100 text-amber-800'
+                  : 'bg-slate-100 text-slate-700'
+            }`}
+          >
+            {openApprovalCount}
+          </span>
+        </button>
+      </div>
+
+      {activeTab === 'approvals' ? (
+        <VendorApprovalsPanel
+          requests={vendorRequests}
+          onRequestsChange={setVendorRequests}
+          onVendorActivated={(newVendor) => {
+            setVendors((prev) => {
+              const exists = prev.some((v) => v.id === newVendor.id);
+              const next = exists
+                ? prev.map((v) => (v.id === newVendor.id ? newVendor : v))
+                : [...prev, newVendor];
+              return next.sort((a, b) =>
+                (a.party_name || a.name || '').localeCompare(b.party_name || b.name || '')
+              );
+            });
+          }}
+          userRole={userRole}
+          isAdmin={isAdmin}
+          currentUserId={currentUserId}
+          activeCompanyName={activeCompany?.name || 'INDFURN'}
+          highlightedId={highlightedId}
+          defaultFilter="ACTION_NEEDED"
+          showNewRequestButton={canRequestVendor}
+        />
+      ) : (
+        <>
 
       {/* Search Bar */}
       <div className="mb-4 max-w-full sm:max-w-sm relative">
@@ -474,6 +618,23 @@ export function VendorManagement({
           })
         )}
       </div>
+        </>
+      )}
+
+      {/* DIALOG: REQUEST NEW VENDOR ACCOUNT (Approval Workflow) */}
+      {canRequestVendor && (
+        <VendorAccountRequestModal
+          open={isRequestModalOpen}
+          onOpenChange={setIsRequestModalOpen}
+          activeCompanyName={activeCompany?.name || 'INDFURN'}
+          userRole={userRole}
+          onSuccess={(savedReq) => {
+            setVendorRequests((prev) => [savedReq, ...prev]);
+            setActiveTab('approvals');
+            triggerHighlight(savedReq.id);
+          }}
+        />
+      )}
 
       {/* DIALOG: ADD VENDOR */}
       <Dialog open={isAddModalOpen} onOpenChange={setIsAddModalOpen}>

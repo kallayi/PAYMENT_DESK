@@ -4,15 +4,25 @@ import { createClient } from '@/lib/supabase/server';
 import { getCurrentUserContext } from '@/lib/auth';
 import { VerifierQueueView } from '@/components/verify/verifier-queue-view';
 import { Loader2 } from 'lucide-react';
-import type { PaymentItem, CompanyBank } from '@/types/database';
+import type { PaymentItem, CompanyBank, VendorAccountRequest } from '@/types/database';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
 export const metadata = {
   title: 'Verification Queue | Payment Desk',
-  description: 'Senior Accountant verification queue for submitted vendor payments.',
+  description: 'Senior Accountant verification queue for submitted vendor payments and vendor account requests.',
 };
+
+const VENDOR_REQUEST_SELECT = `
+  *,
+  creator:profiles!created_by(id, full_name, role),
+  verifier:profiles!verified_by(id, full_name, role),
+  approver:profiles!approved_by(id, full_name, role),
+  rejecter:profiles!rejected_by(id, full_name, role),
+  account_creator:profiles!account_created_by(id, full_name, role),
+  created_vendor:vendors!created_vendor_id(*)
+`;
 
 function VerifyLoadingSkeleton() {
   return (
@@ -53,18 +63,31 @@ export default async function VerifyPage() {
     .eq('is_active', true)
     .order('short_code', { ascending: true });
 
+  let vendorRequestsQuery = supabase
+    .from('vendor_account_requests')
+    .select(VENDOR_REQUEST_SELECT)
+    .order('created_at', { ascending: false });
+
   if (activeCompany) {
     paymentsQuery = paymentsQuery.eq('company_id', activeCompany.id);
     banksQuery = banksQuery.eq('company_id', activeCompany.id);
+    vendorRequestsQuery = vendorRequestsQuery.eq('company_id', activeCompany.id);
   }
 
-  const [paymentsRes, banksRes] = await Promise.all([paymentsQuery, banksQuery]);
+  const [paymentsRes, banksRes, vendorRequestsRes] = await Promise.all([
+    paymentsQuery,
+    banksQuery,
+    vendorRequestsQuery,
+  ]);
 
   if (paymentsRes.error) {
     console.error('Error fetching verification queue:', paymentsRes.error);
   }
   if (banksRes.error) {
     console.error('Error fetching company banks:', banksRes.error);
+  }
+  if (vendorRequestsRes.error) {
+    console.warn('[VerifyPage] Vendor requests fetch warning:', vendorRequestsRes.error.message);
   }
 
   const canSeeFullDebitAc = profile.is_admin;
@@ -84,8 +107,14 @@ export default async function VerifyPage() {
     <React.Suspense fallback={<VerifyLoadingSkeleton />}>
       <VerifierQueueView
         initialPayments={sanitizedPayments}
+        initialVendorRequests={
+          (vendorRequestsRes.data || []) as unknown as VendorAccountRequest[]
+        }
         companyName={activeCompany?.name || 'INDFURN'}
         banks={(banksRes.data || []) as unknown as CompanyBank[]}
+        userRole={profile.role}
+        isAdmin={profile.is_admin}
+        currentUserId={user.id}
       />
     </React.Suspense>
   );

@@ -70,9 +70,28 @@ export default async function DashboardLayout({
     .select('id', { count: 'exact', head: true })
     .eq('status', 'PENDING');
 
+  let vendorActionStatus: 'APPROVED' | 'PENDING_VERIFICATION' | 'PENDING_APPROVAL' | null = null;
+  if (profile.role === 'PREPARER') {
+    vendorActionStatus = 'APPROVED';
+  } else if (profile.role === 'VERIFIER') {
+    vendorActionStatus = 'PENDING_VERIFICATION';
+  } else if (profile.role === 'APPROVER') {
+    vendorActionStatus = 'PENDING_APPROVAL';
+  }
+
+  let vendorCountQuery = vendorActionStatus
+    ? supabase
+        .from('vendor_account_requests')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', vendorActionStatus)
+    : null;
+
   if (activeCompany) {
     countQuery = countQuery.eq('company_id', activeCompany.id);
     reqCountQuery = reqCountQuery.eq('company_id', activeCompany.id);
+    if (vendorCountQuery) {
+      vendorCountQuery = vendorCountQuery.eq('company_id', activeCompany.id);
+    }
   }
 
   const notificationsListQuery = supabase
@@ -88,15 +107,17 @@ export default async function DashboardLayout({
     .eq('recipient_user_id', user.id)
     .eq('is_read', false);
 
-  const [countRes, reqCountRes, notifRes, unreadRes] = await Promise.all([
+  const [countRes, reqCountRes, vendorCountRes, notifRes, unreadRes] = await Promise.all([
     countQuery,
     reqCountQuery,
+    vendorCountQuery ?? Promise.resolve({ count: 0, error: null }),
     notificationsListQuery,
     unreadCountQuery,
   ]);
 
   const pendingCount = countRes.count || 0;
   const pendingRequestsCount = reqCountRes.count || 0;
+  const pendingVendorCount = vendorCountRes.error ? 0 : vendorCountRes.count || 0;
   const initialNotifications = (notifRes.data || []) as Notification[];
   const initialUnreadCount = unreadRes.count || 0;
 
@@ -105,6 +126,7 @@ export default async function DashboardLayout({
       profile={profile}
       pendingCount={pendingCount}
       pendingRequestsCount={pendingRequestsCount}
+      pendingVendorCount={pendingVendorCount}
       allowedCompanies={allowedCompanies}
       activeCompany={activeCompany}
       initialNotifications={initialNotifications}
