@@ -52,7 +52,15 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { formatHumanDate, formatShortDate, formatINR, getPaymentActionTimestamp, getTodayISTDateString, toISTDateIso } from '@/lib/format';
+import {
+  formatHumanDate,
+  formatINR,
+  formatShortDate,
+  getPaymentActionTimestamp,
+  getPaymentPayeeDisplay,
+  getTodayISTDateString,
+  toISTDateIso,
+} from '@/lib/format';
 import type {
   Company,
   CompanyBank,
@@ -646,7 +654,7 @@ export function PaymentsWorkspace({
           : p
       )
     );
-    toast.success('Payment submitted for Senior Accountant verification.');
+    toast.success('Payment submitted for verification.');
 
     setSubmittingPaymentId(paymentId);
     try {
@@ -868,8 +876,8 @@ export function PaymentsWorkspace({
               type="button"
               onClick={() => setModeFilter(pill.id)}
               className={`min-h-[32px] px-2.5 py-1 rounded-full border text-[11px] font-semibold tabular-nums transition-colors cursor-pointer ${modeFilter === pill.id
-                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                 }`}
             >
               {pill.label}
@@ -882,7 +890,7 @@ export function PaymentsWorkspace({
       {activeTab === 'PENDING_VERIFICATION' && pendingVerificationCount > 0 && (
         <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-medium text-amber-900">
-            <strong>{pendingVerificationCount}</strong> bill{pendingVerificationCount === 1 ? '' : 's'} ({formatINR(pendingVerificationTotal)}) awaiting Senior Accountant verification.
+            <strong>{pendingVerificationCount}</strong> bill{pendingVerificationCount === 1 ? '' : 's'} ({formatINR(pendingVerificationTotal)}) awaiting verification.
           </span>
           <button
             type="button"
@@ -898,7 +906,7 @@ export function PaymentsWorkspace({
       {activeTab === 'PENDING_APPROVAL' && pendingApprovalCount > 0 && (
         <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-medium text-amber-900">
-            <strong>{pendingApprovalCount}</strong> bill{pendingApprovalCount === 1 ? '' : 's'} ({formatINR(pendingApprovalTotal)}) waiting for Owner approval.
+            <strong>{pendingApprovalCount}</strong> bill{pendingApprovalCount === 1 ? '' : 's'} ({formatINR(pendingApprovalTotal)}) waiting for final approval.
           </span>
           <button
             type="button"
@@ -971,10 +979,10 @@ export function PaymentsWorkspace({
                               type="button"
                               onClick={() => toggleSelectIdGroup(group.itemIds)}
                               className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${isGroupActive
-                                  ? 'bg-brand-tint text-brand border-brand/50 shadow-2xs'
-                                  : isAutoHighlighted
-                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100/70'
-                                    : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
+                                ? 'bg-brand-tint text-brand border-brand/50 shadow-2xs'
+                                : isAutoHighlighted
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100/70'
+                                  : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
                                 }`}
                             >
                               {group.label} ({group.itemIds.length})
@@ -1000,8 +1008,8 @@ export function PaymentsWorkspace({
                               type="button"
                               onClick={() => toggleSelectIdGroup(group.itemIds)}
                               className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${isGroupActive
-                                  ? 'bg-brand-tint text-brand border-brand/40'
-                                  : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
+                                ? 'bg-brand-tint text-brand border-brand/40'
+                                : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
                                 }`}
                             >
                               {group.label} ({group.itemIds.length})
@@ -1129,8 +1137,8 @@ export function PaymentsWorkspace({
                     const isDeleting = deletingPaymentId === item.id;
                     const isViewingFile = viewingFileId === item.id;
                     const overdue = isOverdue(item.due_date, item.status);
-                    const vendorDisplayName =
-                      item.vendor?.party_name || item.vendor?.name || 'Unknown Party';
+                    const payee = getPaymentPayeeDisplay(item);
+                    const vendorDisplayName = payee.displayName;
 
                     return (
                       <tr
@@ -1177,8 +1185,15 @@ export function PaymentsWorkspace({
 
                         {/* 2. Party Name + Micro-tags */}
                         <td className="py-3 px-3.5 max-w-[200px]">
-                          <div className="font-semibold text-slate-900 truncate">
-                            {vendorDisplayName}
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-semibold text-slate-900 truncate">
+                              {vendorDisplayName}
+                            </span>
+                            {payee.isDirectBill && (
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-100 text-sky-800 border border-sky-200 shrink-0">
+                                Direct Bill
+                              </span>
+                            )}
                           </div>
                           <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
                             <PaymentModeBadge
@@ -1186,7 +1201,7 @@ export function PaymentsWorkspace({
                               chequeNumber={item.cheque_number}
                               compact
                             />
-                            {item.vendor?.account_number && (
+                            {!payee.isDirectBill && item.vendor?.account_number && (
                               <span className="text-[10px] text-slate-400 font-mono">
                                 A/C: {item.vendor.account_number}
                               </span>
@@ -1301,7 +1316,7 @@ export function PaymentsWorkspace({
                                   onClick={() => handleSubmitDraft(item.id)}
                                   disabled={isSubmitting}
                                   className="h-8 px-2.5 rounded-md bg-brand hover:bg-brand-hover text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors disabled:opacity-50 cursor-pointer"
-                                  title="Submit for Senior Accountant verification"
+                                  title="Submit for verification"
                                 >
                                   {isSubmitting ? (
                                     <Loader2 className="w-3 h-3 animate-spin" />
@@ -1406,8 +1421,8 @@ export function PaymentsWorkspace({
                 const isSubmitting = submittingPaymentId === item.id;
                 const isDeleting = deletingPaymentId === item.id;
                 const overdue = isOverdue(item.due_date, item.status);
-                const vendorDisplayName =
-                  item.vendor?.party_name || item.vendor?.name || 'Unknown Party';
+                const payee = getPaymentPayeeDisplay(item);
+                const vendorDisplayName = payee.displayName;
 
                 return (
                   <div
@@ -1437,6 +1452,11 @@ export function PaymentsWorkspace({
                             <span className="font-bold text-sm text-slate-900 truncate">
                               {vendorDisplayName}
                             </span>
+                            {payee.isDirectBill && (
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-100 text-sky-800 border border-sky-200 shrink-0">
+                                Direct Bill
+                              </span>
+                            )}
                             {overdue && (
                               <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-rose-100 text-rose-800 uppercase">
                                 Overdue
@@ -1779,8 +1799,8 @@ export function PaymentsWorkspace({
                     disabled={isSendingManualAlert}
                     onClick={() => setAlertStage(option.id)}
                     className={`w-full text-left p-3 rounded-xl border transition-all cursor-pointer ${isSelected
-                        ? 'border-[#7F1D1D] bg-rose-50/60 shadow-xs'
-                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                      ? 'border-[#7F1D1D] bg-rose-50/60 shadow-xs'
+                      : 'border-slate-200 bg-white hover:bg-slate-50'
                       }`}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -1788,8 +1808,8 @@ export function PaymentsWorkspace({
                         <div className="flex items-center gap-2">
                           <span
                             className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${isSelected
-                                ? 'border-[#7F1D1D] bg-[#7F1D1D]'
-                                : 'border-slate-300 bg-white'
+                              ? 'border-[#7F1D1D] bg-[#7F1D1D]'
+                              : 'border-slate-300 bg-white'
                               }`}
                           >
                             {isSelected && <span className="w-1.5 h-1.5 rounded-full bg-white" />}

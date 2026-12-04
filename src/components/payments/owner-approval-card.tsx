@@ -10,7 +10,13 @@ import {
   CreditCard,
   ExternalLink,
 } from 'lucide-react';
-import { formatINR, formatINRInWords, formatShortDate, formatActionTimestamp } from '@/lib/format';
+import {
+  formatActionTimestamp,
+  formatINR,
+  formatINRInWords,
+  formatShortDate,
+  getPaymentPayeeDisplay,
+} from '@/lib/format';
 import { OwnerBankSwitcher } from '@/components/payments/owner-bank-switcher';
 import { PaymentModeBadge } from '@/components/payments/payment-status-badge';
 import type { CompanyBank, PaymentItem } from '@/types/database';
@@ -55,8 +61,9 @@ export function OwnerApprovalCard({
   const isHold = item.status === 'ON_HOLD';
   const isAlreadyApproved = item.status === 'APPROVED' || item.status === 'PAID';
   const vendor = item.vendor;
-  const partyName = vendor?.party_name || vendor?.name || 'Unknown Party';
-  const beneficiaryName = vendor?.beneficiary_name || partyName;
+  const payee = getPaymentPayeeDisplay(item);
+  const partyName = payee.displayName;
+  const beneficiaryName = payee.beneficiaryName;
   const overdue = isOverdue(item.due_date);
 
   return (
@@ -86,6 +93,11 @@ export function OwnerApprovalCard({
               <h3 className="text-sm sm:text-base font-bold text-slate-900 line-clamp-2 leading-snug">
                 {partyName}
               </h3>
+              {payee.isDirectBill && (
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-100 text-sky-800 border border-sky-200 shrink-0">
+                  Direct Bill
+                </span>
+              )}
               {overdue && (
                 <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 uppercase shrink-0">
                   Overdue
@@ -106,13 +118,21 @@ export function OwnerApprovalCard({
             {/* Beneficiary details line */}
             <div className="text-xs text-slate-600 mt-1 flex items-start sm:items-center gap-1.5 flex-wrap">
               <CreditCard className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5 sm:mt-0" />
-              <span className="font-medium text-slate-700 break-words">
-                Beneficiary: {beneficiaryName}
-              </span>
-              {vendor?.account_number && (
-                <span className="text-[11px] text-slate-400 font-mono break-all sm:break-normal">
-                  (A/C: {vendor.account_number} • {vendor.ifsc_code})
+              {payee.isDirectBill ? (
+                <span className="font-medium text-sky-800 dark:text-sky-300">
+                  Utility / Direct Bill (No vendor bank A/C linked)
                 </span>
+              ) : (
+                <>
+                  <span className="font-medium text-slate-700 break-words">
+                    Beneficiary: {beneficiaryName}
+                  </span>
+                  {vendor?.account_number && (
+                    <span className="text-[11px] text-slate-400 font-mono break-all sm:break-normal">
+                      (A/C: {vendor.account_number} • {vendor.ifsc_code})
+                    </span>
+                  )}
+                </>
               )}
             </div>
 

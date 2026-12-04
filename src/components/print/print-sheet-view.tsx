@@ -17,6 +17,7 @@ import {
   formatDateTime,
   formatHumanDate,
   formatPaymentMode,
+  getPaymentPayeeDisplay,
 } from '@/lib/format';
 import type { PaymentItem } from '@/types/database';
 
@@ -275,8 +276,9 @@ export function PrintSheetView({
               </thead>
               <tbody>
                 {payments.map((p, idx) => {
-                  const partyName = p.vendor?.party_name || p.vendor?.name || 'Unknown Party';
-                  const beneficiary = p.vendor?.beneficiary_name || '';
+                  const payee = getPaymentPayeeDisplay(p);
+                  const partyName = payee.displayName;
+                  const beneficiary = payee.beneficiaryName;
                   const bankShort = p.source_bank?.short_code || p.source_bank?.short_name || 'Bank';
                   const modeLabel = formatPaymentMode(p.payment_mode, true);
                   const paidIso = toISTDateIso(p.paid_at || p.updated_at || p.sheet_date);
@@ -295,8 +297,15 @@ export function PrintSheetView({
                         {formatHumanDate(paidIso)}
                       </td>
                       <td className="border border-slate-800 py-1.5 px-2">
-                        <div className="font-bold text-[#111111]">{partyName}</div>
-                        {beneficiary && beneficiary !== partyName && (
+                        <div className="font-bold text-[#111111]">
+                          {partyName}
+                          {payee.isDirectBill && (
+                            <span className="ml-1 text-[8.5px] font-semibold uppercase text-sky-800">
+                              (Direct Bill)
+                            </span>
+                          )}
+                        </div>
+                        {!payee.isDirectBill && beneficiary && beneficiary !== partyName && (
                           <div className="text-[9px] text-slate-600">Ben: {beneficiary}</div>
                         )}
                       </td>
@@ -508,8 +517,9 @@ export function PrintSheetView({
           </thead>
           <tbody>
             {payments.map((p, index) => {
-              const partyName = p.vendor?.party_name || p.vendor?.name || 'Unknown Party';
-              const beneficiary = p.vendor?.beneficiary_name || '';
+              const payee = getPaymentPayeeDisplay(p);
+              const partyName = payee.displayName;
+              const beneficiary = payee.beneficiaryName;
               const bankShort = p.source_bank?.short_code || p.source_bank?.short_name || 'Bank';
               const modeLabel = formatPaymentMode(p.payment_mode, true);
               const refText =
@@ -523,8 +533,15 @@ export function PrintSheetView({
                     {index + 1}
                   </td>
                   <td className="border border-slate-800 py-1.5 px-1.5">
-                    <div className="font-bold text-slate-900">{partyName}</div>
-                    {beneficiary && beneficiary !== partyName && (
+                    <div className="font-bold text-slate-900">
+                      {partyName}
+                      {payee.isDirectBill && (
+                        <span className="ml-1 text-[8.5px] font-semibold uppercase text-sky-800">
+                          (Direct Bill)
+                        </span>
+                      )}
+                    </div>
+                    {!payee.isDirectBill && beneficiary && beneficiary !== partyName && (
                       <div className="text-[9px] text-slate-600">Ben: {beneficiary}</div>
                     )}
                   </td>

@@ -11,7 +11,7 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { formatINR, formatShortDate } from '@/lib/format';
+import { formatINR, formatShortDate, getPaymentPayeeDisplay } from '@/lib/format';
 import { PaymentModeBadge } from '@/components/payments/payment-status-badge';
 import type { PaymentItem, PaymentMode, PaymentStatus, UserRole } from '@/types/database';
 
@@ -104,31 +104,31 @@ function getDeskStatusMeta(status: PaymentStatus): {
   switch (status) {
     case 'DRAFT':
       return {
-        label: 'With Preparer · Draft not submitted',
+        label: 'Draft · Not submitted',
         badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
         dotClass: 'bg-slate-400',
       };
     case 'PENDING_VERIFICATION':
       return {
-        label: 'At Verifier · Awaiting verification',
+        label: 'Awaiting verification',
         badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',
         dotClass: 'bg-blue-500 animate-pulse',
       };
     case 'PENDING_APPROVAL':
       return {
-        label: 'At Approver · Awaiting approval',
+        label: 'Awaiting approval',
         badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
         dotClass: 'bg-amber-500 animate-pulse',
       };
     case 'ON_HOLD':
       return {
-        label: 'On Hold · Paused by Approver',
+        label: 'On Hold',
         badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
         dotClass: 'bg-rose-500',
       };
     case 'APPROVED':
       return {
-        label: 'With Preparer · Approved, awaiting payment & UTR',
+        label: 'Approved · Awaiting payment & UTR',
         badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
         dotClass: 'bg-emerald-500 animate-pulse',
       };
@@ -209,8 +209,8 @@ function buildStepsForPayment(item: PaymentItem): StepDescriptor[] {
   const isApproved = status === 'APPROVED';
 
   const step1: StepDescriptor = {
-    title: 'Drafted',
-    actor: item.creator?.full_name || 'Preparer',
+    title: 'Prepared',
+    actor: item.creator?.full_name || (pastDraft ? '' : 'In Progress'),
     timestamp: formatStageTimestamp(item.created_at),
     state: pastDraft ? 'completed' : 'active',
   };
@@ -218,9 +218,9 @@ function buildStepsForPayment(item: PaymentItem): StepDescriptor[] {
   const step2: StepDescriptor = {
     title: 'Verified',
     actor: pastVerify
-      ? item.verifier?.full_name || (isApproved && !item.verified_by ? 'Approver Override' : 'Verified')
+      ? item.verifier?.full_name || ''
       : status === 'PENDING_VERIFICATION'
-        ? 'At Verifier'
+        ? 'In Progress'
         : 'Pending',
     timestamp: formatStageTimestamp(item.verified_at),
     state: pastVerify
@@ -233,11 +233,11 @@ function buildStepsForPayment(item: PaymentItem): StepDescriptor[] {
   const step3: StepDescriptor = {
     title: 'Approved',
     actor: isApproved
-      ? item.approver?.full_name || 'Approver'
+      ? item.approver?.full_name || ''
       : status === 'ON_HOLD'
-        ? 'Paused by Approver'
+        ? 'On Hold'
         : status === 'PENDING_APPROVAL'
-          ? 'At Approver'
+          ? 'In Progress'
           : 'Pending',
     timestamp: formatStageTimestamp(item.approved_at),
     state: isApproved
@@ -250,8 +250,8 @@ function buildStepsForPayment(item: PaymentItem): StepDescriptor[] {
   };
 
   const step4: StepDescriptor = {
-    title: 'Pay & UTR',
-    actor: isApproved ? 'At Preparer' : 'Pending',
+    title: 'Paid',
+    actor: isApproved ? 'In Progress' : 'Pending',
     timestamp: '',
     state: isApproved ? 'active' : 'pending',
   };
@@ -296,11 +296,11 @@ export function LiveWorkflowTracker({
 
     return [
       { id: 'ALL' as const, label: 'All Active', ...calc() },
-      { id: 'DRAFT' as const, label: 'Draft (Preparer)', ...calc('DRAFT') },
-      { id: 'PENDING_VERIFICATION' as const, label: 'At Verifier', ...calc('PENDING_VERIFICATION') },
-      { id: 'PENDING_APPROVAL' as const, label: 'At Approver', ...calc('PENDING_APPROVAL') },
+      { id: 'DRAFT' as const, label: 'Draft', ...calc('DRAFT') },
+      { id: 'PENDING_VERIFICATION' as const, label: 'Pending Verification', ...calc('PENDING_VERIFICATION') },
+      { id: 'PENDING_APPROVAL' as const, label: 'Pending Approval', ...calc('PENDING_APPROVAL') },
       { id: 'ON_HOLD' as const, label: 'On Hold', ...calc('ON_HOLD') },
-      { id: 'APPROVED' as const, label: 'Ready to Pay (Preparer)', ...calc('APPROVED') },
+      { id: 'APPROVED' as const, label: 'Ready to Pay', ...calc('APPROVED') },
     ];
   }, [payments]);
 
@@ -311,7 +311,7 @@ export function LiveWorkflowTracker({
       .filter((p) => (modeFilter === 'ALL' ? true : (p.payment_mode || 'NEFT_RTGS') === modeFilter))
       .filter((p) => {
         if (!q) return true;
-        const party = (p.vendor?.party_name || p.vendor?.name || '').toLowerCase();
+        const party = getPaymentPayeeDisplay(p).displayName.toLowerCase();
         const ref = (p.invoice_ref || '').toLowerCase();
         const purpose = (p.purpose || '').toLowerCase();
         return party.includes(q) || ref.includes(q) || purpose.includes(q);
@@ -457,7 +457,8 @@ export function LiveWorkflowTracker({
       ) : (
         <div className="space-y-3">
           {visiblePayments.map((item) => {
-            const partyName = item.vendor?.party_name || item.vendor?.name || 'Unknown Party';
+            const payee = getPaymentPayeeDisplay(item);
+            const partyName = payee.displayName;
             const bankCode = item.source_bank?.short_code || item.source_bank?.short_name || 'Bank';
             const overdue = isOverdue(item.due_date);
             const deskMeta = getDeskStatusMeta(item.status);
@@ -477,6 +478,11 @@ export function LiveWorkflowTracker({
                       <h2 className="text-sm sm:text-base font-bold text-slate-900 leading-snug break-words">
                         {partyName}
                       </h2>
+                      {payee.isDirectBill && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-100 text-sky-800 border border-sky-200 shrink-0">
+                          Direct Bill
+                        </span>
+                      )}
                       {overdue && (
                         <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 uppercase shrink-0">
                           Overdue
@@ -589,9 +595,11 @@ export function LiveWorkflowTracker({
                             >
                               {step.title}
                             </div>
-                            <div className="text-[10px] text-slate-500 truncate">
-                              {step.actor}
-                            </div>
+                            {step.actor && (
+                              <div className="text-[10px] text-slate-500 truncate">
+                                {step.actor}
+                              </div>
+                            )}
                             {step.timestamp && (
                               <div className="text-[9.5px] sm:text-[10px] leading-tight text-slate-500 tabular-nums mt-0.5">
                                 {step.timestamp}

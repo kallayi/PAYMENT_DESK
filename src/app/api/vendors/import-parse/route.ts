@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import ExcelJS from 'exceljs';
 import { createClient } from '@/lib/supabase/server';
 import { getCurrentUserContext } from '@/lib/auth';
+import { resolveBankNameFromIfsc } from '@/lib/bank-names';
 
 const MAX_IMPORT_BYTES = 4 * 1024 * 1024; // 4 MB
 const MAX_IMPORT_ROWS = 500;
@@ -19,6 +20,7 @@ export interface ParsedVendorRow {
   beneficiary_name: string;
   account_number: string;
   ifsc_code: string;
+  bank_name: string | null;
   remarks: string | null;
   status: ParsedVendorStatus;
   error?: string;
@@ -620,12 +622,16 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      const resolvedBankName =
+        resolveBankNameFromIfsc(row.cleanedIfsc, row.rawBankName) || null;
+
       parsedRows.push({
         rowNumber: row.rowNumber,
         party_name: partyName,
         beneficiary_name: beneficiaryName,
         account_number: row.cleanedAccount,
         ifsc_code: row.cleanedIfsc,
+        bank_name: resolvedBankName,
         remarks,
         status,
         error: errorMsg,

@@ -20,6 +20,69 @@ const auditSingleSchema = z.object({
   note: z.string().trim().max(500).optional().nullable(),
 });
 
+const auditMultipleSchema = z.object({
+  paymentIds: z
+    .array(z.string().uuid('Valid payment ID is required.'))
+    .min(1, 'Select at least one payment to mark audited.')
+    .max(100, 'Cannot bulk audit more than 100 payments at once.'),
+  note: z.string().trim().max(500).optional().nullable(),
+});
+
+const PAYMENT_AUDIT_SELECT =
+  '*, vendor:vendors(*), source_bank:company_banks(*), creator:profiles!created_by(id, full_name, role), verifier:profiles!verified_by(id, full_name, role), approver:profiles!approved_by(id, full_name, role), payer:profiles!paid_by(id, full_name, role), auditor:profiles!audited_by(id, full_name, role), batch:payment_batches(*)';
+
+/**
+ * Shared helper: recompute and sync parent payment_batch audit status
+ * after one or more child payment_items are audited or flagged.
+ */
+async function syncParentBatchAuditStatus(params: {
+  supabase: Awaited<ReturnType<typeof createClient>>;
+  companyId: string;
+  batchId: string;
+  actorId: string;
+  flagNote: string | null;
+  nowIso: string;
+}): Promise<PaymentBatch | null> {
+  const { supabase, companyId, batchId, actorId, flagNote, nowIso } = params;
+  const { data: siblings } = await supabase
+    .from('payment_items')
+    .select('id, audit_status, audited_at')
+    .eq('batch_id', batchId)
+    .eq('company_id', companyId)
+    .eq('status', 'PAID');
+
+  if (!siblings || siblings.length === 0) return null;
+
+  const hasFlagged = siblings.some((s) => s.audit_status === 'FLAGGED');
+  const allAudited = siblings.every(
+    (s) => s.audit_status === 'AUDITED' || Boolean(s.audited_at)
+  );
+
+  const nextBatchStatus: AuditStatus = hasFlagged
+    ? 'FLAGGED'
+    : allAudited
+      ? 'AUDITED'
+      : 'PENDING';
+
+  const { data: batchUpdated } = await supabase
+    .from('payment_batches')
+    .update({
+      audit_status: nextBatchStatus,
+      audit_note: hasFlagged ? flagNote : null,
+      audited_at: nextBatchStatus === 'AUDITED' ? nowIso : null,
+      audited_by: nextBatchStatus === 'AUDITED' ? actorId : null,
+      updated_at: nowIso,
+    })
+    .eq('id', batchId)
+    .eq('company_id', companyId)
+    .select(
+      '*, source_bank:company_banks(*), creator:profiles!created_by(id, full_name, role), auditor:profiles!audited_by(id, full_name, role)'
+    )
+    .single();
+
+  return (batchUpdated as PaymentBatch) || null;
+}
+
 /**
  * Audit or flag an entire payment batch in one click (AUDITOR or Admin only).
  * Stamps audited_at, audited_by, audit_status, and audit_note on both payment_batches
@@ -276,43 +339,14 @@ export async function auditSinglePayment(input: {
 
   let syncedBatch: PaymentBatch | null = null;
   if (existing.batch_id) {
-    const { data: siblings } = await supabase
-      .from('payment_items')
-      .select('id, audit_status, audited_at')
-      .eq('batch_id', existing.batch_id)
-      .eq('company_id', activeCompany.id)
-      .eq('status', 'PAID');
-
-    if (siblings && siblings.length > 0) {
-      const hasFlagged = siblings.some((s) => s.audit_status === 'FLAGGED');
-      const allAudited = siblings.every(
-        (s) => s.audit_status === 'AUDITED' || Boolean(s.audited_at)
-      );
-
-      const nextBatchStatus: AuditStatus = hasFlagged
-        ? 'FLAGGED'
-        : allAudited
-          ? 'AUDITED'
-          : 'PENDING';
-
-      const { data: batchUpdated } = await supabase
-        .from('payment_batches')
-        .update({
-          audit_status: nextBatchStatus,
-          audit_note: hasFlagged ? cleanNote : null,
-          audited_at: nextBatchStatus === 'AUDITED' ? nowIso : null,
-          audited_by: nextBatchStatus === 'AUDITED' ? user.id : null,
-          updated_at: nowIso,
-        })
-        .eq('id', existing.batch_id)
-        .eq('company_id', activeCompany.id)
-        .select('*, source_bank:company_banks(*), creator:profiles!created_by(id, full_name, role), auditor:profiles!audited_by(id, full_name, role)')
-        .single();
-
-      if (batchUpdated) {
-        syncedBatch = batchUpdated as PaymentBatch;
-      }
-    }
+    syncedBatch = await syncParentBatchAuditStatus({
+      supabase,
+      companyId: activeCompany.id,
+      batchId: existing.batch_id,
+      actorId: user.id,
+      flagNote: cleanNote,
+      nowIso,
+    });
   }
 
   revalidatePath('/audit');
@@ -340,6 +374,151 @@ export async function auditSinglePayment(input: {
     data: {
       payment: updatedPayment as PaymentItem,
       batch: syncedBatch,
+    },
+  };
+}
+
+/**
+ * Bulk mark multiple PAID unaudited payments as Audited in one action (AUDITOR or Admin only).
+ * Syncs parent payment_batches audit status if all sibling items become audited.
+ */
+export async function auditMultiplePayments(input: {
+  paymentIds: string[];
+  note?: string;
+}): Promise<ActionResult<{ payments: PaymentItem[]; syncedBatches?: PaymentBatch[] }>> {
+  const parsed = auditMultipleSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: parsed.error.issues[0]?.message || 'Invalid bulk audit parameters.',
+    };
+  }
+
+  const uniqueIds = Array.from(new Set(parsed.data.paymentIds));
+  const cleanNote = parsed.data.note?.trim() || null;
+
+  const supabase = await createClient();
+  const { user, profile, activeCompany } = await getCurrentUserContext();
+
+  if (!user || !profile || !profile.is_active) {
+    return { success: false, error: 'Unauthorized. Please sign in.' };
+  }
+
+  if (profile.role !== 'AUDITOR' && !profile.is_admin) {
+    return {
+      success: false,
+      error: 'Access denied: Only an active Auditor or Administrator can audit payments.',
+    };
+  }
+
+  if (!activeCompany) {
+    return { success: false, error: 'Active company workspace could not be determined.' };
+  }
+
+  const nowIso = new Date().toISOString();
+
+  const { data: updatedItems, error: updateErr } = await supabase
+    .from('payment_items')
+    .update({
+      audit_status: 'AUDITED',
+      audit_note: cleanNote,
+      audited_by: user.id,
+      audited_at: nowIso,
+    })
+    .eq('company_id', activeCompany.id)
+    .eq('status', 'PAID')
+    .is('audited_at', null)
+    .in('id', uniqueIds)
+    .select(PAYMENT_AUDIT_SELECT);
+
+  if (updateErr) {
+    return {
+      success: false,
+      error: updateErr.message || 'Failed to mark selected payments as audited.',
+    };
+  }
+
+  if (!updatedItems || updatedItems.length === 0) {
+    return {
+      success: false,
+      error: 'No eligible unaudited PAID payments found in your selection.',
+    };
+  }
+
+  const affectedBatchIds = Array.from(
+    new Set(
+      updatedItems
+        .map((item) => item.batch_id)
+        .filter((id): id is string => Boolean(id))
+    )
+  );
+
+  const syncedBatches: PaymentBatch[] = [];
+  for (const batchId of affectedBatchIds) {
+    const synced = await syncParentBatchAuditStatus({
+      supabase,
+      companyId: activeCompany.id,
+      batchId,
+      actorId: user.id,
+      flagNote: null,
+      nowIso,
+    });
+    if (synced) syncedBatches.push(synced);
+  }
+
+  const updatedIds = updatedItems.map((item) => item.id).filter(Boolean);
+
+  try {
+    const db =
+      process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY
+        ? createAdminClient()
+        : supabase;
+    await db.from('audit_logs').insert({
+      table_name: 'payment_items',
+      record_id: updatedIds[0],
+      company_id: activeCompany.id,
+      action: 'BULK_PAYMENTS_AUDITED',
+      old_data: { audit_status: 'PENDING' },
+      new_data: {
+        audit_status: 'AUDITED',
+        audit_note: cleanNote,
+        item_ids: updatedIds,
+        item_count: updatedIds.length,
+      },
+      changed_by: user.id,
+    });
+  } catch (err) {
+    console.warn('[Audit] Non-blocking bulk audit log insert failed:', err);
+  }
+
+  const fullyAuditedBatchIds = syncedBatches
+    .filter((b) => b.audit_status === 'AUDITED')
+    .map((b) => b.id);
+
+  await Promise.all([
+    resolveActionNotifications({
+      companyId: activeCompany.id,
+      eventTypes: ['BATCH_SETTLED'],
+      paymentItemIds: updatedIds,
+    }),
+    ...fullyAuditedBatchIds.map((bId) =>
+      resolveActionNotifications({
+        companyId: activeCompany.id,
+        eventTypes: ['BATCH_SETTLED'],
+        actionUrlContains: `batch=${bId}`,
+      })
+    ),
+  ]);
+
+  revalidatePath('/audit');
+  revalidatePath('/history');
+  revalidatePath('/print');
+
+  return {
+    success: true,
+    data: {
+      payments: updatedItems as PaymentItem[],
+      syncedBatches,
     },
   };
 }

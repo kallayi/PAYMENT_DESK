@@ -1,4 +1,4 @@
-const IFSC_BANK_MAP: Record<string, string> = {
+export const IFSC_BANK_MAP: Record<string, string> = {
   UTIB: 'Axis Bank',
   KKBK: 'Kotak Mahindra Bank',
   HDFC: 'HDFC Bank',
@@ -24,11 +24,43 @@ const IFSC_BANK_MAP: Record<string, string> = {
   CSBK: 'CSB Bank',
   DLXB: 'Dhanlaxmi Bank',
   ESAF: 'ESAF Small Finance Bank',
+  ESMF: 'ESAF Small Finance Bank',
+  IBKL: 'IDBI Bank',
+  DBSS: 'DBS Bank India',
+  DEUT: 'Deutsche Bank',
+  KCCB: 'Kalupur Commercial Co-op Bank',
+  KLGB: 'Kerala Gramin Bank',
+  RATN: 'RBL Bank',
+  CIUB: 'City Union Bank',
+  AUBL: 'AU Small Finance Bank',
+  UJVN: 'Ujjivan Small Finance Bank',
+  BAND: 'Bandhan Bank',
+  SCBL: 'Standard Chartered Bank',
+  HSBC: 'HSBC Bank',
+  CITI: 'Citibank',
+  PYTM: 'Paytm Payments Bank',
+  AIRP: 'Airtel Payments Bank',
+  IPOS: 'India Post Payments Bank',
 };
 
 /**
+ * Resolve payable bank name using an explicit name when provided,
+ * falling back to the 4-character IFSC prefix lookup, or empty string if unmapped.
+ */
+export function resolveBankNameFromIfsc(
+  ifscCode: string | null | undefined,
+  explicitBankName?: string | null
+): string {
+  const explicit = (explicitBankName || '').trim();
+  if (explicit) return explicit;
+  const prefix = (ifscCode || '').trim().toUpperCase().slice(0, 4);
+  if (!prefix) return '';
+  return IFSC_BANK_MAP[prefix] || '';
+}
+
+/**
  * Derive human-readable Indian bank name from an IFSC code's 4-letter prefix.
- * Falls back to the uppercase 4-char IFSC prefix if unmapped.
+ * Falls back to the uppercase 4-char IFSC prefix if unmapped, or '—' if empty.
  */
 export function getBankNameFromIfsc(ifscCode: string | null | undefined): string {
   const prefix = (ifscCode || '').trim().toUpperCase().slice(0, 4);

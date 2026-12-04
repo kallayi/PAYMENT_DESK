@@ -7,7 +7,10 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { getCurrentUserContext } from '@/lib/auth';
 import { validateDocumentMagicBytes } from '@/lib/file-validation';
 import { sendPushToUsers } from '@/lib/push';
-import { resolveActionNotifications } from '@/lib/notifications-server';
+import {
+  filterRecipientsForEvent,
+  resolveActionNotifications,
+} from '@/lib/notifications-server';
 import { ensureSavedPaymentPurpose } from '@/lib/purposes-server';
 import { formatINR } from '@/lib/format';
 import type { ActionResult, NotificationEvent, PaymentItem, PaymentRequest } from '@/types/database';
@@ -24,7 +27,8 @@ const uuidSchema = z.string().uuid('Valid ID is required.');
 
 const createPaymentRequestSchema = z
   .object({
-    vendor_id: z.string().uuid('Please select a valid vendor').optional().nullable(),
+    is_direct_bill: z.boolean().optional().default(false),
+    vendor_id: z.string().uuid('Please select a valid vendor').optional().nullable().or(z.literal('')),
     unlisted_vendor_name: z.string().trim().max(150).optional().nullable(),
     gross_amount: z.coerce.number().positive('Amount must be greater than 0'),
     invoice_ref: z.string().trim().max(120).optional().nullable(),
@@ -39,9 +43,14 @@ const createPaymentRequestSchema = z
     bill_file_path: z.string().trim().optional().nullable(),
   })
   .refine(
-    (data) => Boolean(data.vendor_id) || Boolean(data.unlisted_vendor_name?.trim()),
+    (data) => {
+      if (data.is_direct_bill) {
+        return Boolean(data.unlisted_vendor_name && data.unlisted_vendor_name.trim().length >= 2);
+      }
+      return Boolean(data.vendor_id) || Boolean(data.unlisted_vendor_name?.trim());
+    },
     {
-      message: 'Please select a vendor or enter an unlisted vendor name.',
+      message: 'Please select a vendor or enter a Biller / Payee Name.',
       path: ['vendor_id'],
     }
   );
@@ -51,7 +60,14 @@ export type CreatePaymentRequestInput = z.infer<typeof createPaymentRequestSchem
 const submitRequestToWorkflowSchema = z
   .object({
     request_id: z.string().uuid('Valid request ID is required.'),
-    vendor_id: z.string().uuid('Please select a valid vendor from the company master.'),
+    is_direct_bill: z.boolean().optional().default(false),
+    vendor_id: z
+      .string()
+      .uuid('Please select a valid vendor from the company master.')
+      .optional()
+      .nullable()
+      .or(z.literal('')),
+    payee_name: z.string().trim().max(150).optional().nullable(),
     source_bank_id: z.string().uuid('Please select an active source bank.'),
     disbursement_mode: z.enum(['NEFT_RTGS', 'IMPS', 'CHEQUE']).default('NEFT_RTGS'),
     gross_amount: z.coerce.number().positive('Gross amount must be greater than 0'),
@@ -70,7 +86,19 @@ const submitRequestToWorkflowSchema = z
   .refine((data) => data.tds_amount <= data.gross_amount, {
     message: 'TDS cannot exceed Gross Amount.',
     path: ['tds_amount'],
-  });
+  })
+  .refine(
+    (data) => {
+      if (data.is_direct_bill) {
+        return Boolean(data.payee_name && data.payee_name.trim().length >= 2);
+      }
+      return Boolean(data.vendor_id && data.vendor_id.trim().length > 0);
+    },
+    {
+      message: 'Please select a vendor or enter a Biller / Payee Name.',
+      path: ['vendor_id'],
+    }
+  );
 
 export type SubmitRequestToWorkflowInput = z.infer<typeof submitRequestToWorkflowSchema>;
 
@@ -107,7 +135,14 @@ async function sendDirectRequestNotifications(params: {
 
   try {
     const admin = createAdminClient();
-    const uniqueRecipients = Array.from(new Set(params.recipientIds));
+    const uniqueRecipients = await filterRecipientsForEvent(
+      Array.from(new Set(params.recipientIds)),
+      params.eventType
+    );
+
+    if (uniqueRecipients.length === 0) {
+      return;
+    }
 
     const rows = uniqueRecipients.map((recipientId) => ({
       company_id: params.companyId,
@@ -131,6 +166,7 @@ async function sendDirectRequestNotifications(params: {
         title: params.title,
         body: params.body,
         url: params.pushUrl,
+        eventType: params.eventType,
         priority: params.priority,
         actionLabel: params.actionLabel,
       }),
@@ -165,8 +201,9 @@ async function getActiveRoleRecipientsForCompany(params: {
   return (profilesRes.data || [])
     .filter((p) => {
       if (params.excludeUserId && p.id === params.excludeUserId) return false;
+      if (p.is_admin) return false;
       if (p.role !== params.targetRole) return false;
-      return p.is_admin || companyUserIds.has(p.id);
+      return companyUserIds.has(p.id);
     })
     .map((p) => p.id);
 }
@@ -272,18 +309,27 @@ export async function createPaymentRequest(
 
   const supabase = await createClient();
   const cleanGross = Math.round(parsed.data.gross_amount * 100) / 100;
-  const cleanVendorId = parsed.data.vendor_id || null;
+  const isDirectBill = Boolean(parsed.data.is_direct_bill);
+  const cleanVendorId = isDirectBill ? null : parsed.data.vendor_id || null;
   const cleanUnlistedName = cleanVendorId ? null : parsed.data.unlisted_vendor_name?.trim() || null;
 
-  // Verifiers (without admin override) MUST select or create a complete vendor record with bank details
-  if (profile.role === 'VERIFIER' && !profile.is_admin && !cleanVendorId) {
+  // Verifiers (without admin override) MUST select or create a complete vendor record
+  // UNLESS the request is explicitly flagged as a vendor-free Utility / Direct Bill
+  if (!isDirectBill && profile.role === 'VERIFIER' && !profile.is_admin && !cleanVendorId) {
     return {
       success: false,
-      error: 'Verifiers must select an existing vendor or create a complete vendor with bank details.',
+      error: 'Verifiers must select an existing vendor, create a vendor with bank details, or mark it as a Utility / Direct Bill.',
     };
   }
 
-  let resolvedVendorName = cleanUnlistedName || 'Vendor';
+  if (isDirectBill && (!cleanUnlistedName || cleanUnlistedName.length < 2)) {
+    return {
+      success: false,
+      error: 'Please enter a Biller / Payee Name (e.g. KSEB, Airtel) for Utility / Direct Bill requests.',
+    };
+  }
+
+  let resolvedVendorName = cleanUnlistedName || (isDirectBill ? 'Direct Bill' : 'Vendor');
   if (cleanVendorId) {
     const { data: vendorRow } = await supabase
       .from('vendors')
@@ -312,6 +358,7 @@ export async function createPaymentRequest(
     .insert({
       company_id: activeCompany.id,
       vendor_id: cleanVendorId,
+      is_direct_bill: isDirectBill,
       unlisted_vendor_name: cleanUnlistedName,
       gross_amount: cleanGross,
       invoice_ref: cleanInvoiceRef,
@@ -355,7 +402,7 @@ export async function createPaymentRequest(
     recipientIds: preparerIds,
     eventType: 'PAYMENT_REQUEST_CREATED',
     title: `New Payment Request from ${profile.full_name}`,
-    body: `${resolvedVendorName} · ${formatINR(cleanGross)}${refSuffix}`,
+    body: `${resolvedVendorName}${isDirectBill ? ' (Direct Bill)' : ''} · ${formatINR(cleanGross)}${refSuffix}`,
     pushUrl: actionUrl,
     paymentRequestId: created.id,
     actionUrl,
@@ -425,21 +472,40 @@ export async function submitRequestToWorkflow(
     };
   }
 
-  if (existingReq.vendor_id && d.vendor_id !== existingReq.vendor_id) {
+  if (existingReq.vendor_id && (d.is_direct_bill || d.vendor_id !== existingReq.vendor_id)) {
     return {
       success: false,
       error: 'Vendor is locked by the requester and cannot be changed.',
     };
   }
 
-  // 2. Validate Vendor & Active Source Bank belong to activeCompany
+  const isDirectBill = Boolean(d.is_direct_bill);
+  const directPayeeName = (d.payee_name || existingReq.unlisted_vendor_name || '').trim();
+
+  if (isDirectBill && directPayeeName.length < 2) {
+    return {
+      success: false,
+      error: 'Please enter a Biller / Payee Name (min 2 characters) for Utility / Direct Bills.',
+    };
+  }
+
+  if (!isDirectBill && !d.vendor_id) {
+    return {
+      success: false,
+      error: 'Please select a valid vendor from the company master.',
+    };
+  }
+
+  // 2. Validate Vendor (if vendor payment) & Active Source Bank belong to activeCompany
   const [vendorRes, bankRes] = await Promise.all([
-    supabase
-      .from('vendors')
-      .select('id, party_name, name')
-      .eq('id', d.vendor_id)
-      .eq('company_id', activeCompany.id)
-      .maybeSingle(),
+    !isDirectBill && d.vendor_id
+      ? supabase
+        .from('vendors')
+        .select('id, party_name, name')
+        .eq('id', d.vendor_id)
+        .eq('company_id', activeCompany.id)
+        .maybeSingle()
+      : Promise.resolve({ data: null }),
     supabase
       .from('company_banks')
       .select('id, is_active')
@@ -448,7 +514,7 @@ export async function submitRequestToWorkflow(
       .maybeSingle(),
   ]);
 
-  if (!vendorRes.data) {
+  if (!isDirectBill && !vendorRes.data) {
     return { success: false, error: 'Selected vendor does not belong to the active company.' };
   }
 
@@ -456,7 +522,9 @@ export async function submitRequestToWorkflow(
     return { success: false, error: 'Please select an active bank belonging to this company.' };
   }
 
-  const vendorName = vendorRes.data.party_name || vendorRes.data.name || 'Vendor';
+  const vendorName = isDirectBill
+    ? directPayeeName
+    : vendorRes.data?.party_name || vendorRes.data?.name || 'Vendor';
   const requesterName =
     (existingReq as { requester?: { full_name?: string } | null }).requester?.full_name ||
     existingReq.requested_role;
@@ -492,7 +560,9 @@ export async function submitRequestToWorkflow(
       company_id: existingReq.company_id,
       sheet_date: getTodayISTDateString(),
       due_date: d.due_date?.trim() || getTodayISTDateString(),
-      vendor_id: d.vendor_id,
+      vendor_id: isDirectBill ? null : d.vendor_id || null,
+      is_direct_bill: isDirectBill,
+      payee_name: isDirectBill ? directPayeeName : null,
       source_bank_id: d.source_bank_id,
       invoice_ref: finalInvoiceRef,
       purpose: d.purpose.trim(),
@@ -523,7 +593,9 @@ export async function submitRequestToWorkflow(
     .from('payment_requests')
     .update({
       status: 'SUBMITTED',
-      vendor_id: d.vendor_id,
+      vendor_id: isDirectBill ? null : d.vendor_id || null,
+      is_direct_bill: isDirectBill,
+      unlisted_vendor_name: isDirectBill ? directPayeeName : existingReq.unlisted_vendor_name,
       invoice_ref: finalInvoiceRef === 'NA' ? null : finalInvoiceRef,
       processed_by: user.id,
       processed_at: nowIso,

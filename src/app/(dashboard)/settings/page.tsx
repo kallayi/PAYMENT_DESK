@@ -56,7 +56,7 @@ export default async function SettingsPage() {
       const [profilesRes, authUsersRes, banksRes, accessRes] = await Promise.all([
         admin
           .from('profiles')
-          .select('id, full_name, role, is_admin, is_active, created_at, updated_at')
+          .select('id, full_name, username, role, is_admin, is_active, created_at, updated_at')
           .order('created_at', { ascending: true }),
         admin.auth.admin.listUsers({ page: 1, perPage: 100 }),
         banksAdminQuery,

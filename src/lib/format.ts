@@ -195,16 +195,38 @@ export function getPaymentActionTimestamp(payment: {
   };
 }
 
+export type PaymentModeFilter =
+  | 'ALL'
+  | 'NEFT_RTGS'
+  | 'IMPS'
+  | 'CHEQUE'
+  | 'DIRECT_BILL';
+
 /**
  * Format a PaymentMode enum value into a clean UI label.
  */
 export function formatPaymentMode(
   mode: string | null | undefined,
-  compact: boolean = false
+  compact: boolean = false,
+  isDirectBill: boolean = false
 ): string {
+  if (isDirectBill) return 'Direct Bill';
   if (mode === 'CHEQUE') return 'Cheque';
   if (mode === 'IMPS') return 'IMPS';
   return compact ? 'NEFT/RTGS' : 'NEFT / RTGS';
+}
+
+/**
+ * Consistent client-side mode filter matcher across Payments Workspace and Live Workflow Tracker.
+ */
+export function matchesPaymentModeFilter(
+  item: { payment_mode?: string | null; is_direct_bill?: boolean | null },
+  filter: PaymentModeFilter
+): boolean {
+  if (filter === 'ALL') return true;
+  if (filter === 'DIRECT_BILL') return Boolean(item.is_direct_bill);
+  if (item.is_direct_bill) return false;
+  return (item.payment_mode || 'NEFT_RTGS') === filter;
 }
 
 /**
@@ -445,5 +467,39 @@ export function getCurrentISTInfo(): {
     daysInMonth,
     monthStartIso: new Date(monthStartIstUtcMs).toISOString(),
     nextMonthStartIso: new Date(nextMonthStartIstUtcMs).toISOString(),
+  };
+}
+
+/**
+ * Resolve uniform payee display details across registered Vendor payments,
+ * free-text Cheque payees, and vendor-free Utility / Direct Bill payments (KSEB, Airtel, etc.).
+ */
+export function getPaymentPayeeDisplay(item: {
+  is_direct_bill?: boolean | null;
+  payee_name?: string | null;
+  vendor_id?: string | null;
+  vendor?: {
+    party_name?: string | null;
+    name?: string | null;
+    beneficiary_name?: string | null;
+  } | null;
+}): {
+  displayName: string;
+  beneficiaryName: string;
+  isDirectBill: boolean;
+} {
+  const isDirectBill = Boolean(item.is_direct_bill);
+  const displayName = (
+    item.vendor?.party_name ||
+    item.vendor?.name ||
+    item.payee_name?.trim() ||
+    'Unknown Payee'
+  ).trim();
+  const beneficiaryName = (item.vendor?.beneficiary_name || '').trim() || displayName;
+
+  return {
+    displayName,
+    beneficiaryName,
+    isDirectBill,
   };
 }

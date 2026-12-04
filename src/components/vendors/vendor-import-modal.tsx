@@ -33,6 +33,7 @@ interface ParsedVendorRow {
   beneficiary_name: string;
   account_number: string;
   ifsc_code: string;
+  bank_name?: string | null;
   remarks: string | null;
   status: ParsedStatus;
   error?: string;
@@ -172,6 +173,7 @@ export function VendorImportModal({
         beneficiary_name: r.beneficiary_name,
         account_number: r.account_number,
         ifsc_code: r.ifsc_code,
+        bank_name: r.bank_name || null,
         remarks: r.remarks,
       }));
 
@@ -346,6 +348,7 @@ export function VendorImportModal({
                           <th className="py-2.5 px-3">Beneficiary Name</th>
                           <th className="py-2.5 px-3">Account No</th>
                           <th className="py-2.5 px-3">IFSC</th>
+                          <th className="py-2.5 px-3">Payable Bank</th>
                           <th className="py-2.5 px-3">Status</th>
                         </tr>
                       </thead>
@@ -395,6 +398,9 @@ export function VendorImportModal({
                               </td>
                               <td className="py-2 px-3 font-mono font-bold text-slate-800">
                                 {row.ifsc_code || '—'}
+                              </td>
+                              <td className="py-2 px-3 text-slate-700 font-medium">
+                                {row.bank_name || '—'}
                               </td>
                               <td className="py-2 px-3">
                                 <div className="space-y-0.5">

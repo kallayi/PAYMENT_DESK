@@ -100,6 +100,9 @@ export function SettingsManagement({
   const [isAddBankOpen, setIsAddBankOpen] = React.useState(false);
   const [editingBank, setEditingBank] = React.useState<CompanyBank | null>(null);
 
+  const [showAddPassword, setShowAddPassword] = React.useState(false);
+  const [showResetPassword, setShowResetPassword] = React.useState(false);
+
   // Permanent deletion modal state
   type DeleteTarget =
     | { kind: 'bank'; id: string; title: string; subtitle: string }
@@ -142,6 +145,7 @@ export function SettingsManagement({
     resolver: zodResolver(createUserSchema),
     defaultValues: {
       full_name: '',
+      username: '',
       email: '',
       password: '',
       role: 'PREPARER',
@@ -155,6 +159,9 @@ export function SettingsManagement({
     defaultValues: {
       user_id: '',
       full_name: '',
+      username: '',
+      email: '',
+      new_password: '',
       role: 'PREPARER',
       is_active: true,
       company_ids: [],
@@ -192,11 +199,13 @@ export function SettingsManagement({
   function openAddUser() {
     addUserForm.reset({
       full_name: '',
+      username: '',
       email: '',
       password: '',
       role: 'PREPARER',
       company_ids: allCompanies.map((c) => c.id),
     });
+    setShowAddPassword(false);
     setIsAddUserOpen(true);
   }
 
@@ -206,10 +215,16 @@ export function SettingsManagement({
     editUserForm.reset({
       user_id: user.id,
       full_name: user.full_name,
+      username:
+        user.username ||
+        (user.email || '').split('@')[0].toLowerCase().replace(/[^a-z0-9._-]/g, ''),
+      email: user.email || '',
+      new_password: '',
       role: user.role,
       is_active: user.is_active,
       company_ids: assignedIds.length > 0 ? assignedIds : allCompanies.map((c) => c.id),
     });
+    setShowResetPassword(false);
   }
 
   function openAddBank() {
@@ -245,11 +260,14 @@ export function SettingsManagement({
       if (!res.success) {
         toast.error(res.error);
       } else {
-        toast.success(`Created ${data.role} account for ${res.data.full_name}`);
+        toast.success(`Created ${data.role} account for ${res.data.full_name} (@${res.data.username || data.username})`);
         const assigned = allCompanies.filter((c) => (data.company_ids || []).includes(c.id));
         setUsers((prev) => [
           ...prev,
-          { ...res.data, email: data.email, assignedCompanies: assigned },
+          {
+            ...res.data,
+            assignedCompanies: assigned,
+          },
         ]);
         setIsAddUserOpen(false);
       }
@@ -263,11 +281,13 @@ export function SettingsManagement({
       if (!res.success) {
         toast.error(res.error);
       } else {
-        toast.success(`Updated account for ${res.data.full_name}`);
+        toast.success(`Updated account for ${res.data.full_name} (@${res.data.username || data.username})`);
         const assigned = allCompanies.filter((c) => data.company_ids.includes(c.id));
         setUsers((prev) =>
           prev.map((u) =>
-            u.id === data.user_id ? { ...res.data, email: u.email, assignedCompanies: assigned } : u
+            u.id === data.user_id
+              ? { ...res.data, email: res.data.email ?? u.email, assignedCompanies: assigned }
+              : u
           )
         );
         setEditingUser(null);
@@ -746,8 +766,13 @@ export function SettingsManagement({
                   return (
                     <tr key={u.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="py-3.5 pl-5 pr-3">
-                        <div className="flex items-center gap-1.5 font-bold text-slate-900">
+                        <div className="flex items-center gap-1.5 flex-wrap font-bold text-slate-900">
                           <span>{u.full_name}</span>
+                          {u.username && (
+                            <span className="text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                              @{u.username}
+                            </span>
+                          )}
                           {u.is_admin && (
                             <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-900 text-white">
                               Admin
@@ -759,7 +784,9 @@ export function SettingsManagement({
                             </span>
                           )}
                         </div>
-                        <div className="text-xs text-slate-500 mt-0.5">{u.email || '—'}</div>
+                        <div className="text-xs text-slate-500 mt-0.5">
+                          {u.email || (u.username ? 'Username-only login' : '—')}
+                        </div>
                       </td>
                       <td className="py-3.5 px-3">
                         <span
@@ -838,7 +865,7 @@ export function SettingsManagement({
                                   kind: 'user',
                                   id: u.id,
                                   title: u.full_name,
-                                  subtitle: `${u.email || 'No email'} · ${u.role}`,
+                                  subtitle: `${u.username ? `@${u.username}` : u.email || 'No email'} · ${u.role}`,
                                 })
                               }
                               disabled={isPending}
@@ -871,6 +898,11 @@ export function SettingsManagement({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap font-bold text-slate-900 text-sm">
                         <span className="break-words">{u.full_name}</span>
+                        {u.username && (
+                          <span className="text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 shrink-0">
+                            @{u.username}
+                          </span>
+                        )}
                         {u.is_admin && (
                           <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-900 text-white shrink-0">
                             Admin
@@ -882,7 +914,9 @@ export function SettingsManagement({
                           </span>
                         )}
                       </div>
-                      {u.email && <div className="text-xs text-slate-500 mt-0.5 break-all">{u.email}</div>}
+                      <div className="text-xs text-slate-500 mt-0.5 break-all">
+                        {u.email || (u.username ? 'Username-only login' : '—')}
+                      </div>
                     </div>
                     <span
                       className={`text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded shrink-0 ${u.role === 'APPROVER'
@@ -955,7 +989,7 @@ export function SettingsManagement({
                               kind: 'user',
                               id: u.id,
                               title: u.full_name,
-                              subtitle: `${u.email || 'No email'} · ${u.role}`,
+                              subtitle: `${u.username ? `@${u.username}` : u.email || 'No email'} · ${u.role}`,
                             })
                           }
                           disabled={isPending}
@@ -1125,17 +1159,48 @@ export function SettingsManagement({
             </div>
 
             <div>
+              <Label htmlFor="au-username" className="block text-xs font-semibold text-slate-700 mb-1">
+                Login Username <span className="text-rose-600">*</span>
+              </Label>
+              <Input
+                id="au-username"
+                type="text"
+                autoCapitalize="none"
+                spellCheck={false}
+                {...addUserForm.register('username')}
+                onChange={(e) =>
+                  addUserForm.setValue(
+                    'username',
+                    e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, ''),
+                    { shouldValidate: addUserForm.formState.isSubmitted }
+                  )
+                }
+                placeholder="e.g. audit, favaz, shahnad"
+                disabled={isPending}
+                className="w-full min-h-[42px] font-mono text-sm"
+              />
+              {addUserForm.formState.errors.username && (
+                <p className="text-[11px] text-rose-600 mt-1">
+                  {addUserForm.formState.errors.username.message}
+                </p>
+              )}
+            </div>
+
+            <div>
               <Label htmlFor="au-email" className="block text-xs font-semibold text-slate-700 mb-1">
-                Email / Login Username <span className="text-rose-600">*</span>
+                Email <span className="text-slate-400 font-normal">(Optional)</span>
               </Label>
               <Input
                 id="au-email"
                 type="email"
                 {...addUserForm.register('email')}
-                placeholder="e.g. accounts@indfurn.com"
+                placeholder="Leave blank for username-only login"
                 disabled={isPending}
                 className="w-full min-h-[42px]"
               />
+              <p className="text-[11px] text-slate-400 mt-1">
+                Users can sign in with either their username or email.
+              </p>
               {addUserForm.formState.errors.email && (
                 <p className="text-[11px] text-rose-600 mt-1">
                   {addUserForm.formState.errors.email.message}
@@ -1147,14 +1212,25 @@ export function SettingsManagement({
               <Label htmlFor="au-pass" className="block text-xs font-semibold text-slate-700 mb-1">
                 Password <span className="text-rose-600">*</span>
               </Label>
-              <Input
-                id="au-pass"
-                type="password"
-                {...addUserForm.register('password')}
-                placeholder="Minimum 6 characters"
-                disabled={isPending}
-                className="w-full min-h-[42px]"
-              />
+              <div className="relative">
+                <Input
+                  id="au-pass"
+                  type={showAddPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  {...addUserForm.register('password')}
+                  placeholder="Minimum 6 characters"
+                  disabled={isPending}
+                  className="w-full min-h-[42px] pr-10"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowAddPassword((prev) => !prev)}
+                  aria-label={showAddPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 h-8 w-8 rounded-md text-slate-400 hover:text-slate-700 inline-flex items-center justify-center cursor-pointer"
+                >
+                  {showAddPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
               {addUserForm.formState.errors.password && (
                 <p className="text-[11px] text-rose-600 mt-1">
                   {addUserForm.formState.errors.password.message}
@@ -1282,6 +1358,84 @@ export function SettingsManagement({
               {editUserForm.formState.errors.full_name && (
                 <p className="text-[11px] text-rose-600 mt-1">
                   {editUserForm.formState.errors.full_name.message}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <Label htmlFor="eu-username" className="block text-xs font-semibold text-slate-700 mb-1">
+                Login Username <span className="text-rose-600">*</span>
+              </Label>
+              <Input
+                id="eu-username"
+                type="text"
+                autoCapitalize="none"
+                spellCheck={false}
+                {...editUserForm.register('username')}
+                onChange={(e) =>
+                  editUserForm.setValue(
+                    'username',
+                    e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, ''),
+                    { shouldValidate: editUserForm.formState.isSubmitted }
+                  )
+                }
+                placeholder="e.g. audit, favaz, shahnad"
+                disabled={isPending}
+                className="w-full min-h-[42px] font-mono text-sm"
+              />
+              {editUserForm.formState.errors.username && (
+                <p className="text-[11px] text-rose-600 mt-1">
+                  {editUserForm.formState.errors.username.message}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <Label htmlFor="eu-email" className="block text-xs font-semibold text-slate-700 mb-1">
+                Email
+              </Label>
+              <Input
+                id="eu-email"
+                type="email"
+                autoComplete="off"
+                {...editUserForm.register('email')}
+                placeholder="Leave blank to keep current email"
+                disabled={isPending}
+                className="w-full min-h-[42px]"
+              />
+              {editUserForm.formState.errors.email && (
+                <p className="text-[11px] text-rose-600 mt-1">
+                  {editUserForm.formState.errors.email.message}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <Label htmlFor="eu-pass" className="block text-xs font-semibold text-slate-700 mb-1">
+                Reset Password <span className="text-slate-400 font-normal">(Optional)</span>
+              </Label>
+              <div className="relative">
+                <Input
+                  id="eu-pass"
+                  type={showResetPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  {...editUserForm.register('new_password')}
+                  placeholder="Leave blank to keep current password"
+                  disabled={isPending}
+                  className="w-full min-h-[42px] pr-10"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowResetPassword((prev) => !prev)}
+                  aria-label={showResetPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 h-8 w-8 rounded-md text-slate-400 hover:text-slate-700 inline-flex items-center justify-center cursor-pointer"
+                >
+                  {showResetPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+              {editUserForm.formState.errors.new_password && (
+                <p className="text-[11px] text-rose-600 mt-1">
+                  {editUserForm.formState.errors.new_password.message}
                 </p>
               )}
             </div>

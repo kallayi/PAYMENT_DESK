@@ -28,7 +28,13 @@ import { PaymentStatusBadge } from '@/components/payments/payment-status-badge';
 import { PaymentAcknowledgementModal } from '@/components/payments/payment-acknowledgement-modal';
 import { getSignedFileUrl } from '@/actions/storage';
 import { getPaymentAuditLogs } from '@/actions/payments';
-import { formatHumanDate, formatINR, formatDateTime, formatPaymentMode } from '@/lib/format';
+import {
+  formatDateTime,
+  formatHumanDate,
+  formatINR,
+  formatPaymentMode,
+  getPaymentPayeeDisplay,
+} from '@/lib/format';
 import type { AuditLog, Company, PaymentItem } from '@/types/database';
 
 interface PaymentDetailDrawerProps {
@@ -88,8 +94,9 @@ export function PaymentDetailDrawer({
   if (!payment) return null;
 
   const isLocked = payment.status === 'APPROVED' || payment.status === 'PAID';
-  const partyName = payment.vendor?.party_name || payment.vendor?.name || 'Unknown Party';
-  const beneficiaryName = payment.vendor?.beneficiary_name || partyName;
+  const payee = getPaymentPayeeDisplay(payment);
+  const partyName = payee.displayName;
+  const beneficiaryName = payee.beneficiaryName;
   const bankName = payment.source_bank?.bank_name || payment.source_bank?.full_name || 'Bank';
   const bankShort = payment.source_bank?.short_code || payment.source_bank?.short_name || 'Bank';
   const invoiceFileName = payment.invoice_file_path
@@ -146,19 +153,19 @@ export function PaymentDetailDrawer({
 
     if (act === 'UPDATE') {
       if (newData.audited_at && !oldData.audited_at) {
-        return 'Stamped as Audited by Auditor';
+        return 'Stamped as Audited';
       }
 
       if (newData.status && newData.status !== oldData.status) {
         switch (newData.status) {
           case 'PENDING_VERIFICATION':
-            return 'Submitted for Senior Accountant verification';
+            return 'Submitted for verification';
           case 'PENDING_APPROVAL':
             return 'Verified & forwarded for Approval';
           case 'APPROVED':
-            return 'Authorized & Approved by Approver';
+            return 'Approved';
           case 'ON_HOLD':
-            return 'Placed on hold by Approver';
+            return 'Placed on hold';
           case 'REJECTED':
             return `Rejected / Returned: "${newData.rejection_reason || ''}"`;
           case 'PAID':
@@ -196,6 +203,11 @@ export function PaymentDetailDrawer({
         <SheetHeader className="px-5 py-4 border-b border-slate-200">
           <div className="flex items-center gap-2 flex-wrap">
             <PaymentStatusBadge status={payment.status} />
+            {payee.isDirectBill && (
+              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-sky-100 text-sky-800 border border-sky-200">
+                Utility / Direct Bill
+              </span>
+            )}
             {isLocked && (
               <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md">
                 <Lock className="w-3 h-3 text-slate-500" />
@@ -240,10 +252,22 @@ export function PaymentDetailDrawer({
           {/* KEY-VALUE DETAILS GRID */}
           <div className="rounded-xl border border-slate-200 divide-y divide-slate-100 text-xs shadow-sm overflow-hidden">
             <div className="px-3.5 py-2.5 flex justify-between gap-3">
-              <span className="text-slate-500">Beneficiary (Bank A/C)</span>
-              <span className="font-semibold text-slate-900 text-right">{beneficiaryName}</span>
+              <span className="text-slate-500">
+                {payee.isDirectBill
+                  ? 'Payee Type'
+                  : !payment.vendor_id
+                    ? 'Payee Name (Cheque)'
+                    : 'Beneficiary (Bank A/C)'}
+              </span>
+              <span className="font-semibold text-slate-900 text-right">
+                {payee.isDirectBill
+                  ? 'Utility / Direct Bill (No Vendor A/C)'
+                  : !payment.vendor_id
+                    ? `${beneficiaryName} (Not in Vendor Master)`
+                    : beneficiaryName}
+              </span>
             </div>
-            {(payment.vendor?.account_number || payment.vendor?.ifsc_code) && (
+            {!payee.isDirectBill && (payment.vendor?.account_number || payment.vendor?.ifsc_code) && (
               <div className="px-3.5 py-2.5 flex justify-between gap-3">
                 <span className="text-slate-500">A/C & IFSC</span>
                 <span className="font-mono text-slate-800 text-right">
@@ -284,7 +308,7 @@ export function PaymentDetailDrawer({
             <div className="px-3.5 py-2.5 flex justify-between gap-3 items-center">
               <span className="text-slate-500">Source Bank & Mode</span>
               <span className="font-medium text-slate-900">
-                {bankName} ({bankShort}) · {formatPaymentMode(payment.payment_mode, true)}
+                {bankName} ({bankShort}) · {formatPaymentMode(payment.payment_mode, true, Boolean(payment.is_direct_bill))}
               </span>
             </div>
 

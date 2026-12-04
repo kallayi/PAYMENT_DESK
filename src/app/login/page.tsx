@@ -15,7 +15,7 @@ function LoginForm() {
   const searchParams = useSearchParams();
   const initialError = searchParams.get('error');
 
-  const [email, setEmail] = React.useState('');
+  const [identifier, setIdentifier] = React.useState('');
   const [password, setPassword] = React.useState('');
   const [showPassword, setShowPassword] = React.useState(false);
   const [error, setError] = React.useState<string | null>(
@@ -30,7 +30,8 @@ function LoginForm() {
     setError(null);
 
     const formData = new FormData();
-    formData.append('email', email);
+    formData.append('identifier', identifier);
+    formData.append('username', identifier);
     formData.append('password', password);
 
     startTransition(async () => {
@@ -70,20 +71,27 @@ function LoginForm() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <Label htmlFor="login-email" className="block text-xs font-medium text-slate-700 mb-1.5">
-              Email or Username
+            <Label htmlFor="login-identifier" className="block text-xs font-medium text-slate-700 mb-1.5">
+              Username or Email
             </Label>
             <Input
-              id="login-email"
+              id="login-identifier"
+              name="identifier"
               type="text"
               required
               autoComplete="username"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="e.g. accounts@indfurn.com"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              value={identifier}
+              onChange={(e) => setIdentifier(e.target.value)}
+              placeholder="e.g. favaz or accounts@indfurn.com"
               disabled={isPending}
               className="w-full min-h-[44px]"
             />
+            <p className="text-[11px] text-slate-400 mt-1">
+              Sign in with either your username or registered email
+            </p>
           </div>
 
           <div>

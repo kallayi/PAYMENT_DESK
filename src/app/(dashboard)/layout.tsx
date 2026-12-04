@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server';
 import { getCurrentUserContext } from '@/lib/auth';
 import { logout } from '@/actions/auth';
 import { AppShell } from '@/components/layout/app-shell';
+import { ADMIN_APPROVER_ALLOWED_EVENT_LIST } from '@/lib/notification-allowlist';
 import type { Notification, PaymentStatus } from '@/types/database';
 
 export const dynamic = 'force-dynamic';
@@ -81,9 +82,9 @@ export default async function DashboardLayout({
 
   let vendorCountQuery = vendorActionStatus
     ? supabase
-        .from('vendor_account_requests')
-        .select('id', { count: 'exact', head: true })
-        .eq('status', vendorActionStatus)
+      .from('vendor_account_requests')
+      .select('id', { count: 'exact', head: true })
+      .eq('status', vendorActionStatus)
     : null;
 
   if (activeCompany) {
@@ -94,18 +95,34 @@ export default async function DashboardLayout({
     }
   }
 
-  const notificationsListQuery = supabase
+  const restrictToApproverAllowlist =
+    Boolean(profile.is_admin) || profile.role === 'APPROVER';
+
+  let notificationsListBase = supabase
     .from('notifications')
     .select('*')
-    .eq('recipient_user_id', user.id)
-    .order('created_at', { ascending: false })
-    .limit(25);
+    .eq('recipient_user_id', user.id);
 
-  const unreadCountQuery = supabase
+  let unreadCountQuery = supabase
     .from('notifications')
     .select('id', { count: 'exact', head: true })
     .eq('recipient_user_id', user.id)
     .eq('is_read', false);
+
+  if (restrictToApproverAllowlist) {
+    notificationsListBase = notificationsListBase.in(
+      'event_type',
+      ADMIN_APPROVER_ALLOWED_EVENT_LIST
+    );
+    unreadCountQuery = unreadCountQuery.in(
+      'event_type',
+      ADMIN_APPROVER_ALLOWED_EVENT_LIST
+    );
+  }
+
+  const notificationsListQuery = notificationsListBase
+    .order('created_at', { ascending: false })
+    .limit(25);
 
   const [countRes, reqCountRes, vendorCountRes, notifRes, unreadRes] = await Promise.all([
     countQuery,

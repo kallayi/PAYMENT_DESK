@@ -116,7 +116,7 @@ export async function POST(req: NextRequest) {
     const { data: items, error: itemsError } = await supabase
       .from('payment_items')
       .select(
-        'id, invoice_ref, purpose, sheet_date, net_payable, payment_mode, vendor:vendors(id, name, party_name, beneficiary_name, account_number, ifsc_code, whatsapp_number)'
+        'id, is_direct_bill, vendor_id, invoice_ref, purpose, sheet_date, net_payable, payment_mode, vendor:vendors(id, name, party_name, beneficiary_name, account_number, ifsc_code, bank_name, whatsapp_number)'
       )
       .eq('company_id', activeCompany.id)
       .eq('status', 'APPROVED')
@@ -139,10 +139,29 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Never allow vendor-free Utility / Direct Bills or records missing vendor banking info into Axis Bulk Excel
+    const bankTransferableItems = items.filter(
+      (item: any) =>
+        !item.is_direct_bill &&
+        Boolean(item.vendor_id) &&
+        Boolean(item.vendor?.account_number?.trim()) &&
+        Boolean(item.vendor?.ifsc_code?.trim())
+    );
+
+    if (bankTransferableItems.length === 0) {
+      return NextResponse.json(
+        {
+          error:
+            'Selected payment(s) are Utility / Direct Bills or missing vendor bank details and cannot be exported in the Axis Bank Bulk Upload sheet.',
+        },
+        { status: 400 }
+      );
+    }
+
     const categoryFilteredItems =
       templateCategory === 'salary'
-        ? items.filter(isSalaryPayment)
-        : items.filter((p) => !isSalaryPayment(p));
+        ? bankTransferableItems.filter(isSalaryPayment)
+        : bankTransferableItems.filter((p) => !isSalaryPayment(p));
 
     if (categoryFilteredItems.length === 0) {
       return NextResponse.json(

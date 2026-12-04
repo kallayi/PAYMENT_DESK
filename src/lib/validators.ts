@@ -6,7 +6,8 @@
 import { z } from 'zod';
 
 export const loginSchema = z.object({
-  email: z.string().trim().min(1, 'Username or Email is required'),
+  username: z.string().trim().min(1, 'Username or Email is required').optional(),
+  email: z.string().trim().min(1, 'Username or Email is required').optional(),
   password: z.string().min(1, 'Password is required'),
 });
 
@@ -17,7 +18,9 @@ export const createPaymentSchema = z
     company_id: z.string().uuid().optional(),
     sheet_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Valid sheet date (YYYY-MM-DD) is required'),
     due_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Valid due date (YYYY-MM-DD) is required'),
-    vendor_id: z.string().uuid('Please select a valid vendor'),
+    is_direct_bill: z.boolean().optional().default(false),
+    vendor_id: z.string().uuid('Please select a valid vendor').optional().nullable().or(z.literal('')),
+    payee_name: z.string().trim().max(150, 'Biller / Payee name must be 150 characters or fewer').optional().nullable(),
     invoice_ref: z
       .string()
       .optional()
@@ -36,9 +39,47 @@ export const createPaymentSchema = z
     invoice_file_path: z.string().trim().optional().nullable(),
     recurring_reminder_id: z.string().uuid().optional().nullable(),
   })
-  .refine((data) => data.tds <= data.amount, {
-    message: 'TDS cannot exceed Gross Amount',
-    path: ['tds'],
+  .superRefine((data, ctx) => {
+    if (data.tds > data.amount) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'TDS cannot exceed Gross Amount',
+        path: ['tds'],
+      });
+    }
+
+    const hasVendor = Boolean(data.vendor_id && data.vendor_id.trim().length > 0);
+    const hasPayee = Boolean(data.payee_name && data.payee_name.trim().length > 0);
+
+    if (data.is_direct_bill) {
+      if (!hasPayee) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Please enter the biller / payee name (e.g. KSEB, Airtel)',
+          path: ['payee_name'],
+        });
+      }
+      return;
+    }
+
+    if (data.payment_mode === 'CHEQUE') {
+      if (!hasVendor && !hasPayee) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Please type the payee / vendor name for the cheque.',
+          path: ['payee_name'],
+        });
+      }
+      return;
+    }
+
+    if (!hasVendor) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Please select a registered vendor for bank transfer.',
+        path: ['vendor_id'],
+      });
+    }
   });
 
 export type CreatePaymentInput = z.infer<typeof createPaymentSchema>;
@@ -132,6 +173,7 @@ export const leanVendorSchema = z.object({
     .trim()
     .toUpperCase()
     .regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, 'IFSC code must be 11 uppercase characters (e.g. UTIB0001462)'),
+  bank_name: z.string().trim().max(120, 'Payable bank name must be 120 characters or fewer').optional().nullable(),
   whatsapp_number: z
     .string()
     .trim()
@@ -181,6 +223,7 @@ export const vendorSchema = z.object({
   beneficiary_name: z.string().trim().min(1, 'Beneficiary Name is required').optional(),
   account_number: z.string().trim().min(1, 'Account number is required').optional(),
   ifsc_code: z.string().trim().toUpperCase().optional().nullable(),
+  bank_name: z.string().trim().max(120, 'Payable bank name must be 120 characters or fewer').optional().nullable(),
   whatsapp_number: z.string().trim().optional().nullable(),
   remarks: z.string().trim().optional().nullable(),
   // Backward compatibility aliases
@@ -217,9 +260,27 @@ export const companyBankSchema = z.object({
 export type CompanyBankInput = z.infer<typeof companyBankSchema>;
 
 // User Management Schemas
+export const usernameSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(3, 'Username must be at least 3 characters')
+  .max(32, 'Username must be 32 characters or fewer')
+  .regex(
+    /^[a-z0-9._-]+$/,
+    'Username can only contain letters, numbers, dots, underscores, or hyphens'
+  );
+
 export const createUserSchema = z.object({
   full_name: z.string().trim().min(1, 'Full name is required'),
-  email: z.string().trim().email('Valid email address is required'),
+  username: usernameSchema,
+  email: z
+    .string()
+    .trim()
+    .email('Please enter a valid email address')
+    .or(z.literal(''))
+    .optional()
+    .nullable(),
   password: z.string().min(6, 'Password must be at least 6 characters'),
   role: z.enum(['PREPARER', 'VERIFIER', 'APPROVER', 'AUDITOR'] as const, {
     errorMap: () => ({ message: 'Role must be PREPARER, VERIFIER, APPROVER, or AUDITOR' }),
@@ -232,6 +293,21 @@ export type CreateUserInput = z.infer<typeof createUserSchema>;
 export const updateUserSchema = z.object({
   user_id: z.string().uuid('Valid user ID required'),
   full_name: z.string().trim().min(1, 'Full name is required'),
+  username: usernameSchema,
+  // Empty string keeps the existing auth email unchanged
+  email: z
+    .string()
+    .trim()
+    .email('Please enter a valid email address')
+    .or(z.literal(''))
+    .optional(),
+  // Empty string keeps the existing password unchanged
+  new_password: z
+    .string()
+    .min(6, 'New password must be at least 6 characters')
+    .max(72, 'Password must be 72 characters or fewer')
+    .or(z.literal(''))
+    .optional(),
   role: z.enum(['PREPARER', 'VERIFIER', 'APPROVER', 'AUDITOR'] as const, {
     errorMap: () => ({ message: 'Role must be PREPARER, VERIFIER, APPROVER, or AUDITOR' }),
   }),
@@ -280,3 +356,24 @@ export const companyProfileSchema = z.object({
 });
 
 export type CompanyProfileInput = z.infer<typeof companyProfileSchema>;
+
+// Self-Service Password Change Schema
+export const changeMyPasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1, 'Current password is required'),
+    newPassword: z
+      .string()
+      .min(6, 'New password must be at least 6 characters')
+      .max(72, 'Password must be 72 characters or fewer'),
+    confirmPassword: z.string().min(1, 'Please confirm your new password'),
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    message: 'New password and confirmation do not match',
+    path: ['confirmPassword'],
+  })
+  .refine((data) => data.newPassword !== data.currentPassword, {
+    message: 'New password must be different from your current password',
+    path: ['newPassword'],
+  });
+
+export type ChangeMyPasswordInput = z.infer<typeof changeMyPasswordSchema>;

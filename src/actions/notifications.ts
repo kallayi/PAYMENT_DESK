@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import { createClient } from '@/lib/supabase/server';
 import { getCurrentUserContext } from '@/lib/auth';
+import { ADMIN_APPROVER_ALLOWED_EVENT_LIST } from '@/lib/notification-allowlist';
 import type { ActionResult, Notification } from '@/types/database';
 
 const uuidSchema = z.string().uuid('Valid notification ID is required.');
@@ -22,20 +23,36 @@ export async function getMyNotifications(
   }
 
   const safeLimit = Math.min(Math.max(1, Number(limit) || 25), 50);
+  const restrictToApproverAllowlist =
+    Boolean(profile.is_admin) || profile.role === 'APPROVER';
 
-  const [listRes, countRes] = await Promise.all([
-    supabase
-      .from('notifications')
-      .select('id, company_id, recipient_user_id, payment_item_id, payment_request_id, action_url, event_type, title, body, is_read, created_at')
-      .eq('recipient_user_id', user.id)
-      .order('created_at', { ascending: false })
-      .limit(safeLimit),
-    supabase
-      .from('notifications')
-      .select('id', { count: 'exact', head: true })
-      .eq('recipient_user_id', user.id)
-      .eq('is_read', false),
-  ]);
+  let listBaseQuery = supabase
+    .from('notifications')
+    .select('id, company_id, recipient_user_id, payment_item_id, payment_request_id, action_url, event_type, title, body, is_read, created_at')
+    .eq('recipient_user_id', user.id);
+
+  let countQuery = supabase
+    .from('notifications')
+    .select('id', { count: 'exact', head: true })
+    .eq('recipient_user_id', user.id)
+    .eq('is_read', false);
+
+  if (restrictToApproverAllowlist) {
+    listBaseQuery = listBaseQuery.in(
+      'event_type',
+      ADMIN_APPROVER_ALLOWED_EVENT_LIST
+    );
+    countQuery = countQuery.in(
+      'event_type',
+      ADMIN_APPROVER_ALLOWED_EVENT_LIST
+    );
+  }
+
+  const listQuery = listBaseQuery
+    .order('created_at', { ascending: false })
+    .limit(safeLimit);
+
+  const [listRes, countRes] = await Promise.all([listQuery, countQuery]);
 
   if (listRes.error) {
     return { success: false, error: listRes.error.message || 'Failed to load notifications.' };

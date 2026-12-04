@@ -100,7 +100,7 @@ export async function GET(req: NextRequest) {
     const { data: vendors, error } = await supabase
       .from('vendors')
       .select(
-        'party_name, name, beneficiary_name, account_number, bank_account_no, ifsc_code, remarks, notes, is_active'
+        'party_name, name, beneficiary_name, account_number, bank_account_no, ifsc_code, bank_name, remarks, notes, is_active'
       )
       .eq('company_id', activeCompany.id)
       .order('party_name', { ascending: true });
@@ -141,7 +141,8 @@ export async function GET(req: NextRequest) {
       const rawBeneficiaryName = (v.beneficiary_name || rawPartyName).trim();
       const accountNumber = String(v.account_number || v.bank_account_no || '').trim();
       const ifscCode = (v.ifsc_code || '').trim().toUpperCase();
-      const derivedBankName = getBankNameFromIfsc(ifscCode);
+      const derivedBankName =
+        (v.bank_name || '').trim() || getBankNameFromIfsc(ifscCode);
       const rawRemarks = (v.remarks || v.notes || '').trim();
       const status = v.is_active ? 'Active' : 'Inactive';
 

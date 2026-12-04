@@ -10,7 +10,7 @@ import {
   type VendorInput,
 } from '@/lib/validators';
 import { getCurrentUserContext } from '@/lib/auth';
-import { getBankNameFromIfsc } from '@/lib/bank-names';
+import { resolveBankNameFromIfsc } from '@/lib/bank-names';
 import type { ActionResult, Profile, Vendor } from '@/types/database';
 
 function canManageVendors(profile: Profile | null): boolean {
@@ -74,6 +74,7 @@ export async function createVendor(
     beneficiary_name: beneficiaryName,
     account_number: accountNumber,
     ifsc_code: ifscCode,
+    bank_name: vendorData.bank_name ?? null,
     whatsapp_number: vendorData.whatsapp_number ?? null,
     remarks: vendorData.remarks ?? vendorData.notes ?? null,
   });
@@ -85,8 +86,8 @@ export async function createVendor(
     };
   }
 
-  // Resolve bank name via IFSC prefix to verify formatting before insert
-  getBankNameFromIfsc(strictParsed.data.ifsc_code);
+  const resolvedBankName =
+    resolveBankNameFromIfsc(strictParsed.data.ifsc_code, strictParsed.data.bank_name) || null;
 
   const whatsappNumber = vendorData.whatsapp_number?.replace(/[\s-]/g, '').trim() || null;
   const remarks = vendorData.remarks?.trim() || vendorData.notes?.trim() || null;
@@ -114,6 +115,7 @@ export async function createVendor(
       beneficiary_name: strictParsed.data.beneficiary_name,
       account_number: strictParsed.data.account_number,
       ifsc_code: strictParsed.data.ifsc_code,
+      bank_name: resolvedBankName,
       whatsapp_number: whatsappNumber,
       remarks: remarks,
       // Backward compatibility columns
@@ -195,6 +197,7 @@ export async function updateVendor(
     beneficiary_name: beneficiaryName,
     account_number: accountNumber,
     ifsc_code: ifscCode,
+    bank_name: vendorData.bank_name ?? null,
     whatsapp_number: vendorData.whatsapp_number ?? null,
     remarks: vendorData.remarks ?? vendorData.notes ?? null,
   });
@@ -208,13 +211,12 @@ export async function updateVendor(
     };
   }
 
-  // Verify IFSC prefix resolves cleanly without fallback corruption
-  getBankNameFromIfsc(strictParsed.data.ifsc_code);
-
   const validPartyName = strictParsed.data.party_name;
   const validBeneficiaryName = strictParsed.data.beneficiary_name;
   const validAccountNumber = strictParsed.data.account_number;
   const validIfscCode = strictParsed.data.ifsc_code;
+  const resolvedBankName =
+    resolveBankNameFromIfsc(validIfscCode, strictParsed.data.bank_name) || null;
   const whatsappNumber = vendorData.whatsapp_number?.replace(/[\s-]/g, '').trim() || null;
   const remarks = vendorData.remarks?.trim() || vendorData.notes?.trim() || null;
 
@@ -279,6 +281,7 @@ export async function updateVendor(
       beneficiary_name: validBeneficiaryName,
       account_number: validAccountNumber,
       ifsc_code: validIfscCode,
+      bank_name: resolvedBankName,
       whatsapp_number: whatsappNumber,
       remarks: remarks,
       // Backward compatibility columns
@@ -475,6 +478,7 @@ export async function bulkCreateVendors(
     beneficiary_name: string;
     account_number: string;
     ifsc_code: string;
+    bank_name: string | null;
     remarks: string | null;
     name: string;
     bank_account_no: string;
@@ -503,6 +507,7 @@ export async function bulkCreateVendors(
 
     const beneficiaryName = (r.beneficiary_name || partyName).trim();
     const ifscCode = r.ifsc_code.trim().toUpperCase();
+    const resolvedBankName = resolveBankNameFromIfsc(ifscCode, r.bank_name) || null;
     const remarks = r.remarks?.trim() || null;
 
     rowsToInsert.push({
@@ -511,6 +516,7 @@ export async function bulkCreateVendors(
       beneficiary_name: beneficiaryName,
       account_number: accountNumber,
       ifsc_code: ifscCode,
+      bank_name: resolvedBankName,
       remarks,
       // Backward compatibility columns
       name: partyName,

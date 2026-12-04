@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import { getCurrentUserContext } from '@/lib/auth';
 import { PrintSheetView } from '@/components/print/print-sheet-view';
-import { formatHumanDate } from '@/lib/format';
+import { formatHumanDate, getPaymentPayeeDisplay } from '@/lib/format';
 import type { PaymentItem, PaymentStatus } from '@/types/database';
 
 const VALID_PAYMENT_STATUSES: PaymentStatus[] = [
@@ -222,8 +222,9 @@ export default async function PrintPage({ searchParams }: PrintPageProps) {
 
   if (searchQuery) {
     payments = payments.filter((p) => {
-      const party = (p.vendor?.party_name || p.vendor?.name || '').toLowerCase();
-      const ben = (p.vendor?.beneficiary_name || '').toLowerCase();
+      const payee = getPaymentPayeeDisplay(p);
+      const party = payee.displayName.toLowerCase();
+      const ben = payee.beneficiaryName.toLowerCase();
       const ref = (p.invoice_ref || '').toLowerCase();
       const purpose = (p.purpose || '').toLowerCase();
       const utr = (p.utr_number || '').toLowerCase();

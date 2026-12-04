@@ -27,12 +27,19 @@ import type {
 import { getCurrentUserContext } from '@/lib/auth';
 import {
   dispatchWorkflowNotification,
+  filterRecipientsForEvent,
   resolveActionNotifications,
 } from '@/lib/notifications-server';
 import { ensureSavedPaymentPurpose } from '@/lib/purposes-server';
 import { validateDocumentMagicBytes } from '@/lib/file-validation';
 import { sendPushToUsers } from '@/lib/push';
-import { formatINR, getCurrentISTInfo, getTodayISTDateString, round2 } from '@/lib/format';
+import {
+  formatINR,
+  getCurrentISTInfo,
+  getPaymentPayeeDisplay,
+  getTodayISTDateString,
+  round2,
+} from '@/lib/format';
 
 type PaymentItemUpdate = Database['public']['Tables']['payment_items']['Update'];
 
@@ -124,16 +131,20 @@ const GENERIC_INVOICE_REFS = new Set([
  * Ignores generic refs like 'NA', 'On Account', etc.
  */
 export async function checkDuplicateInvoice(
-  vendorId: string,
+  vendorId: string | null | undefined,
   invoiceRef: string,
-  excludePaymentId?: string
+  excludePaymentId?: string,
+  options?: { isDirectBill?: boolean; payeeName?: string | null }
 ): Promise<
   ActionResult<{
     isDuplicate: boolean;
     existingPayment?: { id: string; invoice_ref: string; sheet_date: string; status: string };
   }>
 > {
-  if (!vendorId || !invoiceRef) {
+  const isDirectBill = Boolean(options?.isDirectBill);
+  const cleanPayee = (options?.payeeName || '').trim();
+
+  if (!invoiceRef || (!isDirectBill && !vendorId) || (isDirectBill && !cleanPayee)) {
     return { success: true, data: { isDuplicate: false } };
   }
 
@@ -151,9 +162,14 @@ export async function checkDuplicateInvoice(
   let query = supabase
     .from('payment_items')
     .select('id, invoice_ref, sheet_date, status')
-    .eq('vendor_id', vendorId)
     .ilike('invoice_ref', invoiceRef.trim())
     .not('status', 'in', '("REJECTED","CANCELLED")');
+
+  if (isDirectBill) {
+    query = query.eq('is_direct_bill', true).ilike('payee_name', cleanPayee);
+  } else if (vendorId) {
+    query = query.eq('vendor_id', vendorId);
+  }
 
   if (activeCompany) {
     query = query.eq('company_id', activeCompany.id);
@@ -306,7 +322,9 @@ export async function createPayment(
   const {
     sheet_date,
     due_date,
+    is_direct_bill = false,
     vendor_id,
+    payee_name,
     invoice_ref,
     purpose,
     amount,
@@ -316,6 +334,29 @@ export async function createPayment(
     invoice_file_path,
     recurring_reminder_id,
   } = parsed.data;
+
+  const isDirectBill = Boolean(is_direct_bill);
+  const resolvedVendorId = isDirectBill ? null : (vendor_id || '').trim() || null;
+  const resolvedPayeeName = isDirectBill ? (payee_name || '').trim() || null : null;
+
+  if (isDirectBill && !resolvedPayeeName) {
+    return { success: false, error: 'Biller / Payee Name is required for Utility / Direct Bills.' };
+  }
+
+  if (!isDirectBill) {
+    if (!resolvedVendorId) {
+      return { success: false, error: 'Please select a valid vendor.' };
+    }
+    const { data: vendorCheck } = await supabase
+      .from('vendors')
+      .select('id')
+      .eq('id', resolvedVendorId)
+      .eq('company_id', company_id)
+      .maybeSingle();
+    if (!vendorCheck?.id) {
+      return { success: false, error: 'Selected vendor does not belong to the active company workspace.' };
+    }
+  }
 
   // Validate reminder belongs to the active company if provided
   let verifiedReminderId: string | null = null;
@@ -344,7 +385,9 @@ export async function createPayment(
       company_id,
       sheet_date,
       due_date,
-      vendor_id,
+      vendor_id: resolvedVendorId,
+      is_direct_bill: isDirectBill,
+      payee_name: resolvedPayeeName,
       invoice_ref: invoice_ref.trim(),
       purpose: purpose.trim(),
       payment_type: parsed.data.payment_type || 'AGAINST_BILL',
@@ -360,7 +403,7 @@ export async function createPayment(
       submitted_at: isDirectSubmit ? nowIso : null,
     })
     .select(
-      '*, vendor:vendors(id, name, party_name, beneficiary_name, account_number, ifsc_code, whatsapp_number, remarks), source_bank:company_banks(id, short_name, full_name, short_code, bank_name, account_number_masked, account_mask), payer:profiles!paid_by(id, full_name, role)'
+      '*, vendor:vendors(id, name, party_name, beneficiary_name, account_number, ifsc_code, bank_name, whatsapp_number, remarks), source_bank:company_banks(id, short_name, full_name, short_code, bank_name, account_number_masked, account_mask), payer:profiles!paid_by(id, full_name, role)'
     )
     .single();
 
@@ -388,8 +431,7 @@ export async function createPayment(
   }
 
   if (initialStatus === 'PENDING_VERIFICATION' && company_id) {
-    const partyName =
-      payment.vendor?.party_name || payment.vendor?.name || 'Vendor';
+    const partyName = getPaymentPayeeDisplay(payment).displayName;
     await dispatchWorkflowNotification({
       companyId: company_id,
       paymentItemId: payment.id,
@@ -399,8 +441,7 @@ export async function createPayment(
       netPayable: Number(payment.net_payable || cleanAmount - cleanTds),
     });
   } else if (initialStatus === 'PENDING_APPROVAL' && company_id) {
-    const partyName =
-      payment.vendor?.party_name || payment.vendor?.name || 'Vendor';
+    const partyName = getPaymentPayeeDisplay(payment).displayName;
     await dispatchWorkflowNotification({
       companyId: company_id,
       paymentItemId: payment.id,
@@ -465,7 +506,9 @@ export async function updateDraftPayment(
     id,
     sheet_date,
     due_date,
+    is_direct_bill = false,
     vendor_id,
+    payee_name,
     invoice_ref,
     purpose,
     payment_type,
@@ -482,6 +525,29 @@ export async function updateDraftPayment(
   const { activeCompany } = await getCurrentUserContext();
   if (!activeCompany) {
     return { success: false, error: 'Active company workspace could not be determined.' };
+  }
+
+  const isDirectBill = Boolean(is_direct_bill);
+  const resolvedVendorId = isDirectBill ? null : (vendor_id || '').trim() || null;
+  const resolvedPayeeName = isDirectBill ? (payee_name || '').trim() || null : null;
+
+  if (isDirectBill && !resolvedPayeeName) {
+    return { success: false, error: 'Biller / Payee Name is required for Utility / Direct Bills.' };
+  }
+
+  if (!isDirectBill) {
+    if (!resolvedVendorId) {
+      return { success: false, error: 'Please select a valid vendor.' };
+    }
+    const { data: vendorCheck } = await supabase
+      .from('vendors')
+      .select('id')
+      .eq('id', resolvedVendorId)
+      .eq('company_id', activeCompany.id)
+      .maybeSingle();
+    if (!vendorCheck?.id) {
+      return { success: false, error: 'Selected vendor does not belong to the active company workspace.' };
+    }
   }
 
   const { data: existing, error: fetchError } = await supabase
@@ -523,7 +589,9 @@ export async function updateDraftPayment(
   const updatePayload: PaymentItemUpdate = {
     sheet_date,
     due_date,
-    vendor_id,
+    vendor_id: resolvedVendorId,
+    is_direct_bill: isDirectBill,
+    payee_name: resolvedPayeeName,
     invoice_ref: invoice_ref.trim(),
     purpose: purpose.trim(),
     payment_type: payment_type || 'AGAINST_BILL',
@@ -547,7 +615,7 @@ export async function updateDraftPayment(
     .update(updatePayload)
     .eq('id', id)
     .select(
-      '*, vendor:vendors(id, name, party_name, beneficiary_name, account_number, ifsc_code, whatsapp_number, remarks), source_bank:company_banks(id, short_name, full_name, short_code, bank_name, account_number_masked, account_mask), payer:profiles!paid_by(id, full_name, role)'
+      '*, vendor:vendors(id, name, party_name, beneficiary_name, account_number, ifsc_code, bank_name, whatsapp_number, remarks), source_bank:company_banks(id, short_name, full_name, short_code, bank_name, account_number_masked, account_mask), payer:profiles!paid_by(id, full_name, role)'
     )
     .single();
 
@@ -567,8 +635,7 @@ export async function updateDraftPayment(
   }
 
   if (targetStatus === 'PENDING_VERIFICATION' && updated.company_id) {
-    const partyName =
-      updated.vendor?.party_name || updated.vendor?.name || 'Vendor';
+    const partyName = getPaymentPayeeDisplay(updated).displayName;
     await dispatchWorkflowNotification({
       companyId: updated.company_id,
       paymentItemId: updated.id,
@@ -578,8 +645,7 @@ export async function updateDraftPayment(
       netPayable: Number(updated.net_payable || cleanAmount - cleanTds),
     });
   } else if (targetStatus === 'PENDING_APPROVAL' && updated.company_id) {
-    const partyName =
-      updated.vendor?.party_name || updated.vendor?.name || 'Vendor';
+    const partyName = getPaymentPayeeDisplay(updated).displayName;
     await dispatchWorkflowNotification({
       companyId: updated.company_id,
       paymentItemId: updated.id,
@@ -690,7 +756,7 @@ export async function submitPayment(
     })
     .eq('id', paymentId)
     .select(
-      '*, vendor:vendors(id, name, party_name, beneficiary_name, account_number, ifsc_code, whatsapp_number, remarks), source_bank:company_banks(id, short_name, full_name, short_code, bank_name, account_number_masked, account_mask), payer:profiles!paid_by(id, full_name, role)'
+      '*, vendor:vendors(id, name, party_name, beneficiary_name, account_number, ifsc_code, bank_name, whatsapp_number, remarks), source_bank:company_banks(id, short_name, full_name, short_code, bank_name, account_number_masked, account_mask), payer:profiles!paid_by(id, full_name, role)'
     )
     .single();
 
@@ -708,8 +774,7 @@ export async function submitPayment(
   });
 
   if (updated.company_id) {
-    const partyName =
-      updated.vendor?.party_name || updated.vendor?.name || 'Vendor';
+    const partyName = getPaymentPayeeDisplay(updated).displayName;
     await dispatchWorkflowNotification({
       companyId: updated.company_id,
       paymentItemId: updated.id,
@@ -798,7 +863,7 @@ export async function verifyPayment(
     })
     .eq('id', paymentId)
     .select(
-      '*, vendor:vendors(id, name, party_name, beneficiary_name, account_number, ifsc_code, whatsapp_number, remarks), source_bank:company_banks(id, short_name, full_name, short_code, bank_name, account_number_masked, account_mask), payer:profiles!paid_by(id, full_name, role)'
+      '*, vendor:vendors(id, name, party_name, beneficiary_name, account_number, ifsc_code, bank_name, whatsapp_number, remarks), source_bank:company_banks(id, short_name, full_name, short_code, bank_name, account_number_masked, account_mask), payer:profiles!paid_by(id, full_name, role)'
     )
     .single();
 
@@ -815,8 +880,7 @@ export async function verifyPayment(
       eventTypes: ['SUBMITTED_FOR_VERIFICATION'],
       paymentItemIds: [updated.id],
     });
-    const partyName =
-      updated.vendor?.party_name || updated.vendor?.name || 'Vendor';
+    const partyName = getPaymentPayeeDisplay(updated).displayName;
     await dispatchWorkflowNotification({
       companyId: updated.company_id,
       paymentItemId: updated.id,
@@ -1007,7 +1071,7 @@ export async function cancelPayment(
     })
     .eq('id', paymentId)
     .select(
-      '*, vendor:vendors(id, name, party_name, beneficiary_name, account_number, ifsc_code, whatsapp_number, remarks), source_bank:company_banks(id, short_name, full_name, short_code, bank_name, account_number_masked, account_mask), payer:profiles!paid_by(id, full_name, role)'
+      '*, vendor:vendors(id, name, party_name, beneficiary_name, account_number, ifsc_code, bank_name, whatsapp_number, remarks), source_bank:company_banks(id, short_name, full_name, short_code, bank_name, account_number_masked, account_mask), payer:profiles!paid_by(id, full_name, role)'
     )
     .single();
 
@@ -1110,7 +1174,7 @@ export async function ownerApprovePayment(
     })
     .eq('id', paymentId)
     .select(
-      '*, vendor:vendors(id, name, party_name, beneficiary_name, account_number, ifsc_code, whatsapp_number, remarks), source_bank:company_banks(id, short_name, full_name, short_code, bank_name, account_number_masked, account_mask), payer:profiles!paid_by(id, full_name, role)'
+      '*, vendor:vendors(id, name, party_name, beneficiary_name, account_number, ifsc_code, bank_name, whatsapp_number, remarks), source_bank:company_banks(id, short_name, full_name, short_code, bank_name, account_number_masked, account_mask), payer:profiles!paid_by(id, full_name, role)'
     )
     .single();
 
@@ -1127,8 +1191,7 @@ export async function ownerApprovePayment(
       eventTypes: ['VERIFIED_FOR_APPROVAL', 'SUBMITTED_FOR_VERIFICATION'],
       paymentItemIds: [updated.id],
     });
-    const partyName =
-      updated.vendor?.party_name || updated.vendor?.name || 'Vendor';
+    const partyName = getPaymentPayeeDisplay(updated).displayName;
     await dispatchWorkflowNotification({
       companyId: updated.company_id,
       paymentItemId: updated.id,
@@ -1304,7 +1367,7 @@ export async function ownerHoldPayment(
     })
     .eq('id', paymentId)
     .select(
-      '*, vendor:vendors(id, name, party_name, beneficiary_name, account_number, ifsc_code, whatsapp_number, remarks), source_bank:company_banks(id, short_name, full_name, short_code, bank_name, account_number_masked, account_mask), payer:profiles!paid_by(id, full_name, role)'
+      '*, vendor:vendors(id, name, party_name, beneficiary_name, account_number, ifsc_code, bank_name, whatsapp_number, remarks), source_bank:company_banks(id, short_name, full_name, short_code, bank_name, account_number_masked, account_mask), payer:profiles!paid_by(id, full_name, role)'
     )
     .single();
 
@@ -1322,8 +1385,7 @@ export async function ownerHoldPayment(
   });
 
   if (newStatus === 'ON_HOLD' && updated.company_id) {
-    const partyName =
-      updated.vendor?.party_name || updated.vendor?.name || 'Vendor';
+    const partyName = getPaymentPayeeDisplay(updated).displayName;
     await dispatchWorkflowNotification({
       companyId: updated.company_id,
       paymentItemId: updated.id,
@@ -1422,7 +1484,7 @@ export async function ownerRejectPayment(
     })
     .eq('id', paymentId)
     .select(
-      '*, vendor:vendors(id, name, party_name, beneficiary_name, account_number, ifsc_code, whatsapp_number, remarks), source_bank:company_banks(id, short_name, full_name, short_code, bank_name, account_number_masked, account_mask), payer:profiles!paid_by(id, full_name, role)'
+      '*, vendor:vendors(id, name, party_name, beneficiary_name, account_number, ifsc_code, bank_name, whatsapp_number, remarks), source_bank:company_banks(id, short_name, full_name, short_code, bank_name, account_number_masked, account_mask), payer:profiles!paid_by(id, full_name, role)'
     )
     .single();
 
@@ -1445,8 +1507,7 @@ export async function ownerRejectPayment(
       ],
       paymentItemIds: [updated.id],
     });
-    const partyName =
-      updated.vendor?.party_name || updated.vendor?.name || 'Vendor';
+    const partyName = getPaymentPayeeDisplay(updated).displayName;
     await dispatchWorkflowNotification({
       companyId: updated.company_id,
       paymentItemId: updated.id,
@@ -1553,7 +1614,7 @@ export async function ownerSwitchBank(
     })
     .eq('id', paymentId)
     .select(
-      '*, vendor:vendors(id, name, party_name, beneficiary_name, account_number, ifsc_code, whatsapp_number, remarks), source_bank:company_banks(id, short_name, full_name, short_code, bank_name, account_number_masked, account_mask), payer:profiles!paid_by(id, full_name, role)'
+      '*, vendor:vendors(id, name, party_name, beneficiary_name, account_number, ifsc_code, bank_name, whatsapp_number, remarks), source_bank:company_banks(id, short_name, full_name, short_code, bank_name, account_number_masked, account_mask), payer:profiles!paid_by(id, full_name, role)'
     )
     .single();
 
@@ -1844,7 +1905,7 @@ export async function markPaymentPaid(
     .eq('id', payment_id)
     .eq('company_id', activeCompany.id)
     .select(
-      '*, vendor:vendors(id, name, party_name, beneficiary_name, account_number, ifsc_code, whatsapp_number, remarks), source_bank:company_banks(id, short_name, full_name, short_code, bank_name, account_number_masked, account_mask), payer:profiles!paid_by(id, full_name, role)'
+      '*, vendor:vendors(id, name, party_name, beneficiary_name, account_number, ifsc_code, bank_name, whatsapp_number, remarks), source_bank:company_banks(id, short_name, full_name, short_code, bank_name, account_number_masked, account_mask), payer:profiles!paid_by(id, full_name, role)'
     )
     .single();
 
@@ -2153,7 +2214,7 @@ export async function settlePaymentBatch(
     supabase
       .from('payment_items')
       .select(
-        '*, vendor:vendors(id, name, party_name, beneficiary_name, account_number, ifsc_code, whatsapp_number, remarks), source_bank:company_banks(id, short_name, full_name, short_code, bank_name, account_number_masked, account_mask), payer:profiles!paid_by(id, full_name, role), batch:payment_batches(*)'
+        '*, vendor:vendors(id, name, party_name, beneficiary_name, account_number, ifsc_code, bank_name, whatsapp_number, remarks), source_bank:company_banks(id, short_name, full_name, short_code, bank_name, account_number_masked, account_mask), payer:profiles!paid_by(id, full_name, role), batch:payment_batches(*)'
       )
       .eq('company_id', activeCompany.id)
       .eq('batch_id', atomicResult.batch_id)
@@ -2210,13 +2271,19 @@ export async function settlePaymentBatch(
       ]);
 
       const companyUserIds = new Set((accessRes.data || []).map((r) => r.user_id));
-      const auditorIds = (profilesRes.data || [])
+      const rawAuditorIds = (profilesRes.data || [])
         .filter((p) => {
           if (p.id === user.id) return false;
+          if (p.is_admin) return false;
           if (p.role !== 'AUDITOR') return false;
-          return Boolean(p.is_admin) || companyUserIds.has(p.id);
+          return companyUserIds.has(p.id);
         })
         .map((p) => p.id);
+
+      const auditorIds = await filterRecipientsForEvent(
+        rawAuditorIds,
+        'BATCH_SETTLED'
+      );
 
       if (auditorIds.length > 0) {
         const companyCode = activeCompany.code || 'DESK';
@@ -2242,6 +2309,7 @@ export async function settlePaymentBatch(
             title,
             body,
             url: auditUrl,
+            eventType: 'BATCH_SETTLED',
             priority: 'normal',
             actionLabel: 'Audit Batch',
           }).then(() => undefined),
@@ -2523,7 +2591,7 @@ async function dispatchRoleAlertNotification(params: {
   }
 
   const companyUserIds = new Set((accessRes.data || []).map((r) => r.user_id));
-  const recipientIds = (profilesRes.data || [])
+  const rawRecipientIds = (profilesRes.data || [])
     .filter((p) => {
       if (p.id === params.actorId) return false;
       const hasAccess = p.is_admin || companyUserIds.has(p.id);
@@ -2531,6 +2599,11 @@ async function dispatchRoleAlertNotification(params: {
       return p.role === params.targetRole;
     })
     .map((p) => p.id);
+
+  const recipientIds = await filterRecipientsForEvent(
+    rawRecipientIds,
+    params.eventType
+  );
 
   if (recipientIds.length === 0) {
     return { success: false, error: params.emptyRecipientsError };
@@ -2564,6 +2637,7 @@ async function dispatchRoleAlertNotification(params: {
         title: params.title,
         body: params.body,
         url: params.actionUrl,
+        eventType: params.eventType,
         priority: params.priority,
         actionLabel: params.actionLabel,
       }),
@@ -2857,27 +2931,6 @@ export async function sendManualWorkflowAlert(input: {
   const hasCompanyAccess = (p: { id: string; is_admin: boolean }) =>
     Boolean(p.is_admin) || companyUserIds.has(p.id);
 
-  const recipientIds = (profilesRes.data || [])
-    .filter((p) => {
-      if (p.id === user.id) return false;
-      if (!hasCompanyAccess(p)) return false;
-      if (targetStage === 'VERIFIER') {
-        return p.role === 'VERIFIER';
-      }
-      return p.role === 'APPROVER';
-    })
-    .map((p) => p.id);
-
-  if (recipientIds.length === 0) {
-    return {
-      success: false,
-      error:
-        targetStage === 'VERIFIER'
-          ? 'No active Verifier found for this company.'
-          : 'No active Approver found for this company.',
-    };
-  }
-
   const companyCode = (activeCompany.code || 'DESK').trim().toUpperCase();
   const s = itemCount === 1 ? '' : 's';
   const cleanNote = (customNote || '').replace(/\s+/g, ' ').trim();
@@ -2909,6 +2962,32 @@ export async function sendManualWorkflowAlert(input: {
     body = `${itemCount} payment${s} (${formatINR(totalAmount)}) uploaded to bank portal. Please release via OTP.${noteSuffix}`;
   }
 
+  const rawRecipientIds = (profilesRes.data || [])
+    .filter((p) => {
+      if (p.id === user.id) return false;
+      if (!hasCompanyAccess(p)) return false;
+      if (targetStage === 'VERIFIER') {
+        return !p.is_admin && p.role === 'VERIFIER';
+      }
+      return p.role === 'APPROVER';
+    })
+    .map((p) => p.id);
+
+  const recipientIds = await filterRecipientsForEvent(
+    rawRecipientIds,
+    eventType
+  );
+
+  if (recipientIds.length === 0) {
+    return {
+      success: false,
+      error:
+        targetStage === 'VERIFIER'
+          ? 'No active Verifier found for this company.'
+          : 'No active Approver found for this company.',
+    };
+  }
+
   const notificationRows = recipientIds.map((recipientId) => ({
     company_id: activeCompany.id,
     recipient_user_id: recipientId,
@@ -2937,6 +3016,7 @@ export async function sendManualWorkflowAlert(input: {
         title,
         body,
         url: actionUrl,
+        eventType,
         priority: 'urgent',
         actionLabel,
       }),

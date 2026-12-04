@@ -43,6 +43,7 @@ import {
   formatPaymentMode,
   getCurrentISTInfo,
   getPaymentActionTimestamp,
+  getPaymentPayeeDisplay,
 } from '@/lib/format';
 import { generatePaymentsCSV, downloadCSV } from '@/lib/csv';
 import { toast } from 'sonner';
@@ -447,8 +448,9 @@ export function HistoryView({
 
       if (!q) return true;
 
-      const partyName = (p.vendor?.party_name || p.vendor?.name || '').toLowerCase();
-      const beneficiaryName = (p.vendor?.beneficiary_name || '').toLowerCase();
+      const payee = getPaymentPayeeDisplay(p);
+      const partyName = payee.displayName.toLowerCase();
+      const beneficiaryName = payee.beneficiaryName.toLowerCase();
       const invoiceRef = (p.invoice_ref || '').toLowerCase();
       const purpose = (p.purpose || '').toLowerCase();
       const utr = (p.utr_number || '').toLowerCase();
@@ -699,7 +701,11 @@ export function HistoryView({
   };
 
   const handleQuickFilterVendor = (vendorId: string | null | undefined, partyName: string) => {
-    if (!vendorId) return;
+    if (!vendorId) {
+      setSearchQuery(partyName);
+      toast.info(`Searching payments for ${partyName}`);
+      return;
+    }
     if (vendorFilter === vendorId) {
       setVendorFilter('ALL');
       toast.info('Cleared vendor filter');
@@ -1238,9 +1244,9 @@ export function HistoryView({
                         </thead>
                         <tbody className="divide-y divide-slate-100">
                           {group.items.map((p) => {
-                            const partyName =
-                              p.vendor?.party_name || p.vendor?.name || 'Unknown Party';
-                            const beneficiary = p.vendor?.beneficiary_name || partyName;
+                            const payee = getPaymentPayeeDisplay(p);
+                            const partyName = payee.displayName;
+                            const beneficiary = payee.beneficiaryName;
                             const effectiveDate = getEffectiveLedgerDateIST(p);
                             const refLabel =
                               p.payment_mode === 'CHEQUE' && p.cheque_number
@@ -1276,18 +1282,25 @@ export function HistoryView({
                                 </td>
 
                                 <td className="py-3 px-3.5 max-w-[210px]">
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleQuickFilterVendor(p.vendor_id, partyName);
-                                    }}
-                                    title={`Filter ledger by ${partyName}`}
-                                    className="font-semibold text-slate-900 hover:text-brand hover:underline truncate block max-w-full text-left cursor-pointer"
-                                  >
-                                    {partyName}
-                                  </button>
-                                  {beneficiary !== partyName && (
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleQuickFilterVendor(p.vendor_id, partyName);
+                                      }}
+                                      title={`Filter ledger by ${partyName}`}
+                                      className="font-semibold text-slate-900 hover:text-brand hover:underline truncate block max-w-full text-left cursor-pointer"
+                                    >
+                                      {partyName}
+                                    </button>
+                                    {payee.isDirectBill && (
+                                      <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-100 text-sky-800 border border-sky-200 shrink-0">
+                                        Direct Bill
+                                      </span>
+                                    )}
+                                  </div>
+                                  {!payee.isDirectBill && beneficiary !== partyName && (
                                     <div className="text-[10px] text-slate-400 truncate">
                                       A/C: {beneficiary}
                                     </div>
@@ -1475,8 +1488,8 @@ export function HistoryView({
                     {/* Mobile Crisp Cards (< md) */}
                     <div className="md:hidden divide-y divide-slate-100">
                       {group.items.map((p) => {
-                        const partyName =
-                          p.vendor?.party_name || p.vendor?.name || 'Unknown Party';
+                        const payee = getPaymentPayeeDisplay(p);
+                        const partyName = payee.displayName;
                         const effectiveDate = getEffectiveLedgerDateIST(p);
                         const refLabel =
                           p.payment_mode === 'CHEQUE' && p.cheque_number
@@ -1497,16 +1510,23 @@ export function HistoryView({
                           >
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleQuickFilterVendor(p.vendor_id, partyName);
-                                  }}
-                                  className="font-semibold text-sm text-slate-900 hover:text-brand truncate block max-w-full text-left cursor-pointer"
-                                >
-                                  {partyName}
-                                </button>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleQuickFilterVendor(p.vendor_id, partyName);
+                                    }}
+                                    className="font-semibold text-sm text-slate-900 hover:text-brand truncate block max-w-full text-left cursor-pointer"
+                                  >
+                                    {partyName}
+                                  </button>
+                                  {payee.isDirectBill && (
+                                    <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-100 text-sky-800 border border-sky-200 shrink-0">
+                                      Direct Bill
+                                    </span>
+                                  )}
+                                </div>
                                 <div className="flex items-center gap-2 mt-0.5 text-xs text-slate-500">
                                   <span className="tabular-nums">
                                     {formatHumanDate(effectiveDate)}

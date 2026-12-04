@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getCurrentUserContext } from '@/lib/auth';
-import { getBankNameFromIfsc } from '@/lib/bank-names';
+import { resolveBankNameFromIfsc } from '@/lib/bank-names';
 import {
   vendorAccountRequestSchema,
   rejectVendorAccountRequestSchema,
@@ -208,11 +208,9 @@ export async function createVendorAccountRequest(
   const beneficiaryName = parsed.data.beneficiary_name.trim();
   const accountNumber = cleanAccountNumber(parsed.data.account_number);
   const ifscCode = parsed.data.ifsc_code.trim().toUpperCase();
+  const bankName = resolveBankNameFromIfsc(ifscCode, parsed.data.bank_name) || null;
   const whatsappNumber = parsed.data.whatsapp_number?.replace(/[\s-]+/g, '').trim() || null;
   const remarks = parsed.data.remarks?.trim() || null;
-
-  // Validate IFSC format & bank name mapping
-  getBankNameFromIfsc(ifscCode);
 
   const { duplicateError } = await checkDuplicateVendorOrOpenRequest({
     companyId: activeCompany.id,
@@ -238,6 +236,7 @@ export async function createVendorAccountRequest(
       beneficiary_name: beneficiaryName,
       account_number: accountNumber,
       ifsc_code: ifscCode,
+      bank_name: bankName,
       whatsapp_number: whatsappNumber,
       remarks,
       status: initialStatus,
@@ -343,10 +342,9 @@ export async function resubmitVendorAccountRequest(
   const beneficiaryName = parsed.data.beneficiary_name.trim();
   const accountNumber = cleanAccountNumber(parsed.data.account_number);
   const ifscCode = parsed.data.ifsc_code.trim().toUpperCase();
+  const bankName = resolveBankNameFromIfsc(ifscCode, parsed.data.bank_name) || null;
   const whatsappNumber = parsed.data.whatsapp_number?.replace(/[\s-]+/g, '').trim() || null;
   const remarks = parsed.data.remarks?.trim() || null;
-
-  getBankNameFromIfsc(ifscCode);
 
   const { duplicateError } = await checkDuplicateVendorOrOpenRequest({
     companyId: activeCompany.id,
@@ -371,6 +369,7 @@ export async function resubmitVendorAccountRequest(
       beneficiary_name: beneficiaryName,
       account_number: accountNumber,
       ifsc_code: ifscCode,
+      bank_name: bankName,
       whatsapp_number: whatsappNumber,
       remarks,
       status: nextStatus,
@@ -832,6 +831,8 @@ export async function markVendorAccountCreated(
   if (!targetVendor) {
     const cleanAcc = cleanAccountNumber(existingReq.account_number);
     const cleanIfsc = existingReq.ifsc_code.trim().toUpperCase();
+    const resolvedBankName =
+      resolveBankNameFromIfsc(cleanIfsc, existingReq.bank_name) || null;
 
     const { data: insertedVendor, error: vendorInsertError } = await supabase
       .from('vendors')
@@ -841,6 +842,7 @@ export async function markVendorAccountCreated(
         beneficiary_name: existingReq.beneficiary_name.trim(),
         account_number: cleanAcc,
         ifsc_code: cleanIfsc,
+        bank_name: resolvedBankName,
         whatsapp_number: existingReq.whatsapp_number || null,
         remarks: combinedRemarks,
         is_active: true,

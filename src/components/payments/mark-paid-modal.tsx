@@ -23,7 +23,7 @@ import { toast } from 'sonner';
 import { markPaymentPaid, uploadReceiptFile } from '@/actions/payments';
 import { PaymentAcknowledgementModal } from '@/components/payments/payment-acknowledgement-modal';
 import { DatePicker } from '@/components/ui/date-picker';
-import { formatINR, formatPaymentMode } from '@/lib/format';
+import { formatINR, formatPaymentMode, getPaymentPayeeDisplay } from '@/lib/format';
 import type { Company, PaymentItem, PaymentMode } from '@/types/database';
 
 interface MarkPaidModalProps {
@@ -90,8 +90,9 @@ export function MarkPaidModal({
   if (!payment) return null;
 
   const isCheque = payment.payment_mode === 'CHEQUE';
-  const partyName = payment.vendor?.party_name || payment.vendor?.name || 'Unknown Party';
-  const beneficiaryName = payment.vendor?.beneficiary_name || partyName;
+  const payee = getPaymentPayeeDisplay(payment);
+  const partyName = payee.displayName;
+  const beneficiaryName = payee.beneficiaryName;
   const bankName = payment.source_bank?.bank_name || payment.source_bank?.full_name || 'Bank';
   const bankCode = payment.source_bank?.short_code || payment.source_bank?.short_name || 'BANK';
 

@@ -28,6 +28,7 @@ import {
   type AlertPriority,
 } from '@/lib/alert-sound';
 import { formatActionTimestamp } from '@/lib/format';
+import { isNotificationAllowedForProfile } from '@/lib/notification-allowlist';
 import type { Company, Notification, NotificationEvent, UserRole } from '@/types/database';
 
 interface NotificationBellProps {
@@ -452,9 +453,24 @@ export function NotificationBell({
 }: NotificationBellProps) {
   const router = useRouter();
   const [, startTransition] = React.useTransition();
+  const isRestrictedApprover = Boolean(isAdmin) || userRole === 'APPROVER';
+  const sanitizeNotificationsForUser = React.useCallback(
+    (list: Notification[]) => {
+      if (!isRestrictedApprover) return list;
+      return list.filter((n) =>
+        isNotificationAllowedForProfile(
+          { role: userRole, is_admin: isAdmin },
+          n.event_type
+        )
+      );
+    },
+    [isRestrictedApprover, userRole, isAdmin]
+  );
+
   const [isOpen, setIsOpen] = React.useState<boolean>(false);
-  const [notifications, setNotifications] =
-    React.useState<Notification[]>(initialNotifications);
+  const [notifications, setNotifications] = React.useState<Notification[]>(() =>
+    sanitizeNotificationsForUser(initialNotifications)
+  );
   const [unreadCount, setUnreadCount] = React.useState<number>(initialUnreadCount);
   const [isMarkingAll, setIsMarkingAll] = React.useState<boolean>(false);
 
@@ -470,7 +486,9 @@ export function NotificationBell({
   const [viewFilter, setViewFilter] = React.useState<'unread' | 'all'>('unread');
 
   const containerRef = React.useRef<HTMLDivElement | null>(null);
-  const notificationsRef = React.useRef<Notification[]>(initialNotifications);
+  const notificationsRef = React.useRef<Notification[]>(
+    sanitizeNotificationsForUser(initialNotifications)
+  );
   const unreadCountRef = React.useRef<number>(initialUnreadCount);
 
   React.useEffect(() => {
@@ -478,9 +496,9 @@ export function NotificationBell({
   }, []);
 
   React.useEffect(() => {
-    setNotifications(initialNotifications);
+    setNotifications(sanitizeNotificationsForUser(initialNotifications));
     setUnreadCount(initialUnreadCount);
-  }, [initialNotifications, initialUnreadCount]);
+  }, [initialNotifications, initialUnreadCount, sanitizeNotificationsForUser]);
 
   React.useEffect(() => {
     notificationsRef.current = notifications;
@@ -530,6 +548,14 @@ export function NotificationBell({
         (payload) => {
           const newNotif = payload.new as Notification;
           if (!newNotif?.id) return;
+          if (
+            !isNotificationAllowedForProfile(
+              { role: userRole, is_admin: isAdmin },
+              newNotif.event_type
+            )
+          ) {
+            return;
+          }
           const alreadyExists = notificationsRef.current.some((n) => n.id === newNotif.id);
           if (!alreadyExists) {
             setNotifications((prev) => [newNotif, ...prev].slice(0, 25));
@@ -556,6 +582,14 @@ export function NotificationBell({
           const updatedNotif = payload.new as Notification;
           const oldNotif = payload.old as Partial<Notification> | undefined;
           if (!updatedNotif?.id) return;
+          if (
+            !isNotificationAllowedForProfile(
+              { role: userRole, is_admin: isAdmin },
+              updatedNotif.event_type
+            )
+          ) {
+            return;
+          }
 
           const prevItem = notificationsRef.current.find((n) => n.id === updatedNotif.id);
           const wasUnreadLocally = prevItem

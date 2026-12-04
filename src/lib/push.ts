@@ -1,10 +1,14 @@
 import * as webpush from 'web-push';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { isNotificationAllowedForProfile } from '@/lib/notification-allowlist';
+import { filterRecipientsWithProfiles } from '@/lib/notification-allowlist-server';
+import type { NotificationEvent } from '@/types/database';
 
 export interface PushPayload {
   title: string;
   body: string;
   url: string;
+  eventType?: NotificationEvent;
   priority?: 'urgent' | 'normal';
   actionLabel?: string;
   tag?: string;
@@ -48,16 +52,24 @@ export async function sendPushToUsers(
     const admin = createAdminClient();
     const uniqueUserIds = Array.from(new Set(userIds));
 
+    const { allowedIds, profilesById } = await filterRecipientsWithProfiles(
+      uniqueUserIds,
+      payload.eventType
+    );
+    if (allowedIds.length === 0) {
+      return;
+    }
+
     const [subsRes, unreadRes] = await Promise.all([
       admin
         .from('push_subscriptions')
         .select('id, user_id, endpoint, p256dh, auth')
-        .in('user_id', uniqueUserIds),
+        .in('user_id', allowedIds),
       admin
         .from('notifications')
-        .select('recipient_user_id')
+        .select('recipient_user_id, event_type')
         .eq('is_read', false)
-        .in('recipient_user_id', uniqueUserIds),
+        .in('recipient_user_id', allowedIds),
     ]);
 
     const { data: subscriptions, error } = subsRes;
@@ -69,6 +81,13 @@ export async function sendPushToUsers(
     if (!unreadRes.error && unreadRes.data) {
       for (const row of unreadRes.data) {
         if (!row.recipient_user_id) continue;
+        const recipientProfile = profilesById.get(row.recipient_user_id);
+        if (
+          recipientProfile &&
+          !isNotificationAllowedForProfile(recipientProfile, row.event_type)
+        ) {
+          continue;
+        }
         unreadCountByUser.set(
           row.recipient_user_id,
           (unreadCountByUser.get(row.recipient_user_id) ?? 0) + 1

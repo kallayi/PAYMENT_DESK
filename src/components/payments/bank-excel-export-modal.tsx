@@ -155,8 +155,29 @@ export function BankExcelExportModal({
     [bankItems]
   );
 
+  const skippedDirectBillCount = React.useMemo(
+    () =>
+      bankItems.filter(
+        (item) =>
+          item.payment_mode !== 'CHEQUE' &&
+          (item.is_direct_bill === true ||
+            !item.vendor_id ||
+            !item.vendor?.account_number?.trim() ||
+            !item.vendor?.ifsc_code?.trim())
+      ).length,
+    [bankItems]
+  );
+
   const axisEligiblePayments = React.useMemo(
-    () => bankItems.filter((item) => item.payment_mode !== 'CHEQUE'),
+    () =>
+      bankItems.filter(
+        (item) =>
+          item.payment_mode !== 'CHEQUE' &&
+          !item.is_direct_bill &&
+          Boolean(item.vendor_id) &&
+          Boolean(item.vendor?.account_number?.trim()) &&
+          Boolean(item.vendor?.ifsc_code?.trim())
+      ),
     [bankItems]
   );
 
@@ -476,8 +497,8 @@ export function BankExcelExportModal({
             )}
           </div>
 
-          {/* CHEQUE & NON-AXIS EXCLUSION NOTICES */}
-          {(skippedChequeCount > 0 || nonAxisSkippedCount > 0) && (
+          {/* CHEQUE, DIRECT BILL & NON-AXIS EXCLUSION NOTICES */}
+          {(skippedChequeCount > 0 || nonAxisSkippedCount > 0 || skippedDirectBillCount > 0) && (
             <div className="space-y-2">
               {nonAxisSkippedCount > 0 && (
                 <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
@@ -495,6 +516,17 @@ export function BankExcelExportModal({
                   <Info className="w-4 h-4 text-amber-600 shrink-0" />
                   <span>
                     <strong>{skippedChequeCount} Cheque payment{skippedChequeCount === 1 ? '' : 's'}</strong> automatically excluded from bank bulk Excel export. Mark them paid manually with Cheque Number & Date.
+                  </span>
+                </div>
+              )}
+              {skippedDirectBillCount > 0 && (
+                <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
+                  <Info className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>
+                    <strong>
+                      {skippedDirectBillCount} Utility / Direct Bill payment{skippedDirectBillCount === 1 ? '' : 's'}
+                    </strong>{' '}
+                    automatically excluded from bank bulk Excel upload (no vendor bank A/C linked). Pay directly and use Mark Paid.
                   </span>
                 </div>
               )}

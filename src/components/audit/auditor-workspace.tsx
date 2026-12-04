@@ -19,6 +19,8 @@ import {
   Layers,
   Flag,
   Check,
+  Copy,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -31,14 +33,21 @@ import { Button } from '@/components/ui/button';
 import { DatePicker } from '@/components/ui/date-picker';
 import { BankBadge, PaymentModeBadge } from '@/components/payments/payment-status-badge';
 import { markPaymentAudited } from '@/actions/payments';
-import { auditPaymentBatch, auditSinglePayment } from '@/actions/audit';
+import {
+  auditMultiplePayments,
+  auditPaymentBatch,
+  auditSinglePayment,
+} from '@/actions/audit';
 import { getSignedFileUrl } from '@/actions/storage';
 import {
   formatDateTime,
   formatHumanDate,
   formatINR,
+  formatINRInWords,
   formatPaymentMode,
   formatShortDate,
+  getPaymentPayeeDisplay,
+  round2,
 } from '@/lib/format';
 import type { CompanyBank, PaymentBatch, PaymentItem } from '@/types/database';
 
@@ -109,6 +118,13 @@ export function AuditorWorkspace({
   const [rowFlagNote, setRowFlagNote] = React.useState<string>('');
   const [auditingRowId, setAuditingRowId] = React.useState<string | null>(null);
 
+  // Multi-select Combined Total Calculator & Bulk Audit states
+  const [selectedAuditIds, setSelectedAuditIds] = React.useState<Set<string>>(() => new Set());
+  const [isBulkAuditing, setIsBulkAuditing] = React.useState<boolean>(false);
+  const [selectedBatchItemIds, setSelectedBatchItemIds] = React.useState<Set<string>>(
+    () => new Set()
+  );
+
   React.useEffect(() => {
     setPayments(initialPayments);
   }, [initialPayments]);
@@ -128,12 +144,14 @@ export function AuditorWorkspace({
     if (target) {
       handledDeepLinkRef.current = deepLinkedBatchId;
       setActiveTab('ALL');
+      setSelectedAuditIds(new Set());
       setReviewBatch(target);
     }
   }, [deepLinkedBatchId, batches]);
 
   // Fetch 15-minute signed URL for Combined Batch Bank Proof
   React.useEffect(() => {
+    setSelectedBatchItemIds(new Set());
     if (!reviewBatch) {
       setBatchProofUrl(null);
       setBatchProofError(null);
@@ -272,8 +290,9 @@ export function AuditorWorkspace({
         if (to && paidDateOnly > to) return false;
 
         if (!q) return true;
-        const party = (p.vendor?.party_name || p.vendor?.name || '').toLowerCase();
-        const beneficiary = (p.vendor?.beneficiary_name || '').toLowerCase();
+        const payee = getPaymentPayeeDisplay(p);
+        const party = payee.displayName.toLowerCase();
+        const beneficiary = payee.beneficiaryName.toLowerCase();
         const ref = (p.invoice_ref || '').toLowerCase();
         const utr = (p.utr_number || '').toLowerCase();
         const chq = (p.cheque_number || '').toLowerCase();
@@ -291,6 +310,138 @@ export function AuditorWorkspace({
     (sum, p) => sum + (Number(p.net_payable) || 0),
     0
   );
+
+  // Reset batch drawer item selection only when switching/closing batches
+  const activeBatchId = reviewBatch?.id || null;
+  React.useEffect(() => {
+    setSelectedBatchItemIds(new Set());
+  }, [activeBatchId]);
+
+  // Prune hidden/stale IDs whenever filteredRows changes
+  React.useEffect(() => {
+    setSelectedAuditIds((prev) => {
+      if (prev.size === 0) return prev;
+      const visibleIds = new Set(filteredRows.map((r) => r.id));
+      let changed = false;
+      const next = new Set<string>();
+      prev.forEach((id) => {
+        if (visibleIds.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+  }, [filteredRows]);
+
+  const handleTabChange = (nextTab: AuditTab) => {
+    setActiveTab(nextTab);
+    setSelectedAuditIds(new Set());
+  };
+
+  const selectedPayments = React.useMemo(
+    () => filteredRows.filter((item) => selectedAuditIds.has(item.id)),
+    [filteredRows, selectedAuditIds]
+  );
+
+  const selectedCount = selectedPayments.length;
+  const combinedNetPayable = React.useMemo(
+    () =>
+      round2(
+        selectedPayments.reduce((sum, item) => sum + Number(item.net_payable || 0), 0)
+      ),
+    [selectedPayments]
+  );
+  const combinedGross = React.useMemo(
+    () =>
+      round2(
+        selectedPayments.reduce((sum, item) => sum + Number(item.amount || 0), 0)
+      ),
+    [selectedPayments]
+  );
+  const combinedTds = React.useMemo(
+    () =>
+      round2(
+        selectedPayments.reduce((sum, item) => sum + Number(item.tds || 0), 0)
+      ),
+    [selectedPayments]
+  );
+  const unauditedSelectedIds = React.useMemo(
+    () => selectedPayments.filter((item) => !item.audited_at).map((item) => item.id),
+    [selectedPayments]
+  );
+
+  const allVisibleSelected =
+    filteredRows.length > 0 && filteredRows.every((item) => selectedAuditIds.has(item.id));
+  const someVisibleSelected =
+    !allVisibleSelected && filteredRows.some((item) => selectedAuditIds.has(item.id));
+
+  const toggleSelectAuditRow = (id: string) => {
+    setSelectedAuditIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      setSelectedAuditIds(new Set());
+    } else {
+      setSelectedAuditIds(new Set(filteredRows.map((item) => item.id)));
+    }
+  };
+
+  const toggleBatchItemSelection = (id: string) => {
+    setSelectedBatchItemIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleCopyAmount = async (amountValue: number, label = 'Total') => {
+    const plain = amountValue.toFixed(2);
+    try {
+      await navigator.clipboard.writeText(plain);
+      toast.success(`Copied ${label}: ₹${plain}`);
+    } catch {
+      toast.error('Unable to copy total to clipboard.');
+    }
+  };
+
+  const handleBulkMarkAudited = async () => {
+    if (!canAudit || unauditedSelectedIds.length === 0) return;
+    setIsBulkAuditing(true);
+    try {
+      const res = await auditMultiplePayments({ paymentIds: unauditedSelectedIds });
+      if (!res.success) {
+        toast.error(res.error);
+        return;
+      }
+
+      const updatedMap = new Map(res.data.payments.map((p) => [p.id, p]));
+      setPayments((prev) => prev.map((p) => updatedMap.get(p.id) || p));
+
+      if (res.data.syncedBatches && res.data.syncedBatches.length > 0) {
+        const batchMap = new Map(res.data.syncedBatches.map((b) => [b.id, b]));
+        setBatches((prev) => prev.map((b) => batchMap.get(b.id) || b));
+      }
+
+      setSelectedAuditIds(new Set());
+      toast.success(
+        `Stamped ${res.data.payments.length} payment${res.data.payments.length === 1 ? '' : 's'} as Audited ✓`
+      );
+      refreshServerState();
+    } catch {
+      toast.error('Network error during bulk audit.');
+    } finally {
+      setIsBulkAuditing(false);
+    }
+  };
 
   const unauditedTotal = unauditedItems.reduce(
     (sum, p) => sum + (Number(p.net_payable) || 0),
@@ -363,7 +514,7 @@ export function AuditorWorkspace({
       if ((batch.batch_code || '').toLowerCase().includes(q)) return true;
       if ((batch.notes || '').toLowerCase().includes(q)) return true;
       return children.some((c) => {
-        const party = (c.vendor?.party_name || c.vendor?.name || '').toLowerCase();
+        const party = getPaymentPayeeDisplay(c).displayName.toLowerCase();
         const utr = (c.utr_number || '').toLowerCase();
         const chq = (c.cheque_number || '').toLowerCase();
         const ref = (c.invoice_ref || '').toLowerCase();
@@ -509,7 +660,7 @@ export function AuditorWorkspace({
       );
       setReviewPayment(res.data);
       toast.success(
-        `Stamped as Audited (${payment.vendor?.party_name || payment.vendor?.name})`
+        `Stamped as Audited (${getPaymentPayeeDisplay(payment).displayName})`
       );
       refreshServerState();
     } catch {
@@ -571,7 +722,7 @@ export function AuditorWorkspace({
       {/* AUDIT SUMMARY STRIP */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div
-          onClick={() => setActiveTab('UNAUDITED')}
+          onClick={() => handleTabChange('UNAUDITED')}
           className="p-4 rounded-xl border border-amber-200 bg-amber-50/40 shadow-sm flex items-center justify-between cursor-pointer hover:border-amber-300 transition-colors"
         >
           <div>
@@ -591,7 +742,7 @@ export function AuditorWorkspace({
         </div>
 
         <div
-          onClick={() => setActiveTab('AUDITED')}
+          onClick={() => handleTabChange('AUDITED')}
           className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/40 shadow-sm flex items-center justify-between cursor-pointer hover:border-emerald-300 transition-colors"
         >
           <div>
@@ -642,7 +793,7 @@ export function AuditorWorkspace({
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => handleTabChange(tab.id)}
               className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap inline-flex items-center gap-2 transition-colors cursor-pointer shrink-0 ${isActive
                 ? 'bg-brand text-white shadow-sm'
                 : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -920,6 +1071,18 @@ export function AuditorWorkspace({
             <table className="w-full border-collapse text-left text-xs">
               <thead>
                 <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-semibold uppercase tracking-wider text-[11px]">
+                  <th className="py-3 pl-3.5 pr-1 w-9">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all visible payments"
+                      checked={allVisibleSelected}
+                      ref={(el) => {
+                        if (el) el.indeterminate = someVisibleSelected;
+                      }}
+                      onChange={toggleSelectAllVisible}
+                      className="w-4 h-4 rounded border-slate-300 text-brand focus:ring-brand cursor-pointer align-middle"
+                    />
+                  </th>
                   <th className="py-3 px-3.5">Paid Date</th>
                   <th className="py-3 px-3.5">Party & Beneficiary</th>
                   <th className="py-3 px-3.5">Invoice & Purpose</th>
@@ -932,17 +1095,35 @@ export function AuditorWorkspace({
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredRows.map((item) => {
-                  const partyName = item.vendor?.party_name || item.vendor?.name || 'Unknown Party';
-                  const beneficiary = item.vendor?.beneficiary_name || partyName;
+                  const payee = getPaymentPayeeDisplay(item);
+                  const partyName = payee.displayName;
+                  const beneficiary = payee.beneficiaryName;
                   const paidDateStr = item.paid_at ? item.paid_at.split('T')[0] : item.sheet_date;
                   const isAudited = Boolean(item.audited_at);
+                  const isSelected = selectedAuditIds.has(item.id);
 
                   return (
                     <tr
                       key={item.id}
                       onClick={() => setReviewPayment(item)}
-                      className="hover:bg-slate-50/70 transition-colors cursor-pointer"
+                      className={`transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-brand/5 hover:bg-brand/10 ring-1 ring-inset ring-brand/30'
+                          : 'hover:bg-slate-50/70'
+                      }`}
                     >
+                      <td
+                        className="py-3 pl-3.5 pr-1 w-9"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <input
+                          type="checkbox"
+                          aria-label={`Select payment for ${partyName}`}
+                          checked={isSelected}
+                          onChange={() => toggleSelectAuditRow(item.id)}
+                          className="w-4 h-4 rounded border-slate-300 text-brand focus:ring-brand cursor-pointer align-middle"
+                        />
+                      </td>
                       <td className="py-3 px-3.5 whitespace-nowrap">
                         <div className="font-semibold text-slate-900 tabular-nums">
                           {formatShortDate(paidDateStr)}
@@ -953,9 +1134,20 @@ export function AuditorWorkspace({
                       </td>
 
                       <td className="py-3 px-3.5 max-w-[210px]">
-                        <div className="font-semibold text-slate-900 truncate">{partyName}</div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-semibold text-slate-900 truncate">
+                            {partyName}
+                          </span>
+                          {payee.isDirectBill && (
+                            <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-100 text-sky-800 border border-sky-200 shrink-0">
+                              Direct Bill
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[11px] text-slate-500 truncate">
-                          A/C Holder: {beneficiary}
+                          {payee.isDirectBill
+                            ? 'Utility / Direct Bill (No Vendor A/C)'
+                            : `A/C Holder: ${beneficiary}`}
                         </div>
                       </td>
 
@@ -1050,22 +1242,74 @@ export function AuditorWorkspace({
 
           {/* Mobile Cards */}
           <div className="md:hidden space-y-2.5">
+            {filteredRows.length > 0 && (
+              <div className="flex items-center justify-between px-1">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    ref={(el) => {
+                      if (el) el.indeterminate = someVisibleSelected;
+                    }}
+                    onChange={toggleSelectAllVisible}
+                    className="w-4 h-4 rounded border-slate-300 text-brand focus:ring-brand cursor-pointer"
+                  />
+                  <span>Select All Visible ({filteredRows.length})</span>
+                </label>
+                {selectedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedAuditIds(new Set())}
+                    className="text-xs font-semibold text-brand hover:underline"
+                  >
+                    Clear ({selectedCount})
+                  </button>
+                )}
+              </div>
+            )}
             {filteredRows.map((item) => {
-              const partyName = item.vendor?.party_name || item.vendor?.name || 'Unknown Party';
+              const payee = getPaymentPayeeDisplay(item);
+              const partyName = payee.displayName;
               const isAudited = Boolean(item.audited_at);
+              const isSelected = selectedAuditIds.has(item.id);
               return (
                 <div
                   key={item.id}
                   onClick={() => setReviewPayment(item)}
-                  className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-2 cursor-pointer"
+                  className={`bg-white rounded-xl border p-4 shadow-sm space-y-2 cursor-pointer transition-all ${
+                    isSelected
+                      ? 'border-brand ring-1 ring-brand/40 bg-brand/5'
+                      : 'border-slate-200'
+                  }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="font-bold text-sm text-slate-900 truncate">{partyName}</div>
-                      <div className="text-xs text-slate-500 font-mono">
-                        {item.payment_mode === 'CHEQUE'
-                          ? `CHQ #${item.cheque_number || 'NA'}`
-                          : `UTR: ${item.utr_number || '—'}`}
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <div
+                        className="pt-0.5 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <input
+                          type="checkbox"
+                          aria-label={`Select payment for ${partyName}`}
+                          checked={isSelected}
+                          onChange={() => toggleSelectAuditRow(item.id)}
+                          className="w-4 h-4 rounded border-slate-300 text-brand focus:ring-brand cursor-pointer"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-bold text-sm text-slate-900 truncate">{partyName}</span>
+                          {payee.isDirectBill && (
+                            <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-100 text-sky-800 border border-sky-200 shrink-0">
+                              Direct Bill
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-slate-500 font-mono">
+                          {item.payment_mode === 'CHEQUE'
+                            ? `CHQ #${item.cheque_number || 'NA'}`
+                            : `UTR: ${item.utr_number || '—'}`}
+                        </div>
                       </div>
                     </div>
                     <div className="text-right shrink-0">
@@ -1122,8 +1366,14 @@ export function AuditorWorkspace({
                         </span>
                       )}
                     </div>
-                    <SheetTitle className="text-sm sm:text-lg font-bold text-slate-900 mt-1 break-words">
-                      {reviewPayment.vendor?.party_name || reviewPayment.vendor?.name} —{' '}
+                    <SheetTitle className="text-sm sm:text-lg font-bold text-slate-900 mt-1 break-words flex items-center gap-2 flex-wrap">
+                      <span>{getPaymentPayeeDisplay(reviewPayment).displayName}</span>
+                      {getPaymentPayeeDisplay(reviewPayment).isDirectBill && (
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-sky-100 text-sky-800 border border-sky-200">
+                          Direct Bill
+                        </span>
+                      )}
+                      <span>—</span>
                       <span className="tabular-nums">{formatINR(reviewPayment.net_payable)}</span>
                     </SheetTitle>
                   </div>
@@ -1167,26 +1417,35 @@ export function AuditorWorkspace({
                       Beneficiary & Voucher Details
                     </div>
                     <div className="px-3.5 py-2 flex justify-between gap-2">
-                      <span className="text-slate-500">Party Name</span>
+                      <span className="text-slate-500">Party / Payee Name</span>
                       <span className="font-semibold text-slate-900 text-right">
-                        {reviewPayment.vendor?.party_name || reviewPayment.vendor?.name}
+                        {getPaymentPayeeDisplay(reviewPayment).displayName}
                       </span>
                     </div>
-                    <div className="px-3.5 py-2 flex justify-between gap-2">
-                      <span className="text-slate-500">Bank Beneficiary</span>
-                      <span className="font-semibold text-slate-900 text-right">
-                        {reviewPayment.vendor?.beneficiary_name ||
-                          reviewPayment.vendor?.party_name ||
-                          reviewPayment.vendor?.name}
-                      </span>
-                    </div>
-                    <div className="px-3.5 py-2 flex justify-between gap-2">
-                      <span className="text-slate-500">A/C & IFSC</span>
-                      <span className="font-mono text-slate-800 text-right">
-                        {reviewPayment.vendor?.account_number || 'NA'} ·{' '}
-                        {reviewPayment.vendor?.ifsc_code || 'NA'}
-                      </span>
-                    </div>
+                    {getPaymentPayeeDisplay(reviewPayment).isDirectBill ? (
+                      <div className="px-3.5 py-2 flex justify-between gap-2">
+                        <span className="text-slate-500">Payee Type</span>
+                        <span className="font-semibold text-sky-800 text-right">
+                          Utility / Direct Bill (No Vendor A/C)
+                        </span>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="px-3.5 py-2 flex justify-between gap-2">
+                          <span className="text-slate-500">Bank Beneficiary</span>
+                          <span className="font-semibold text-slate-900 text-right">
+                            {getPaymentPayeeDisplay(reviewPayment).beneficiaryName}
+                          </span>
+                        </div>
+                        <div className="px-3.5 py-2 flex justify-between gap-2">
+                          <span className="text-slate-500">A/C & IFSC</span>
+                          <span className="font-mono text-slate-800 text-right">
+                            {reviewPayment.vendor?.account_number || 'NA'} ·{' '}
+                            {reviewPayment.vendor?.ifsc_code || 'NA'}
+                          </span>
+                        </div>
+                      </>
+                    )}
                     <div className="px-3.5 py-2 flex justify-between gap-2">
                       <span className="text-slate-500">Invoice / Ref No</span>
                       <span className="font-mono font-semibold text-slate-900">
@@ -1290,7 +1549,7 @@ export function AuditorWorkspace({
                         <span className="absolute -left-[5px] mt-1 w-2 h-2 rounded-full bg-slate-400 ring-2 ring-white" />
                         <div className="font-semibold text-slate-800">Prepared & Submitted</div>
                         <div className="text-[11px] text-slate-500">
-                          {reviewPayment.creator?.full_name || 'Preparer'} ·{' '}
+                          {reviewPayment.creator?.full_name || '—'} ·{' '}
                           {formatDateTime(
                             reviewPayment.submitted_at || reviewPayment.created_at
                           )}
@@ -1301,10 +1560,10 @@ export function AuditorWorkspace({
                         <li className="ml-4">
                           <span className="absolute -left-[5px] mt-1 w-2 h-2 rounded-full bg-blue-500 ring-2 ring-white" />
                           <div className="font-semibold text-slate-800">
-                            Verified by Senior Accountant
+                            Verified
                           </div>
                           <div className="text-[11px] text-slate-500">
-                            {reviewPayment.verifier?.full_name || 'Verifier'} ·{' '}
+                            {reviewPayment.verifier?.full_name || '—'} ·{' '}
                             {formatDateTime(reviewPayment.verified_at)}
                           </div>
                         </li>
@@ -1314,10 +1573,10 @@ export function AuditorWorkspace({
                         <li className="ml-4">
                           <span className="absolute -left-[5px] mt-1 w-2 h-2 rounded-full bg-brand ring-2 ring-white" />
                           <div className="font-semibold text-slate-800">
-                            Authorized by Approver
+                            Approved
                           </div>
                           <div className="text-[11px] text-slate-500">
-                            {reviewPayment.approver?.full_name || 'Approver'} ·{' '}
+                            {reviewPayment.approver?.full_name || '—'} ·{' '}
                             {formatDateTime(reviewPayment.approved_at)}
                           </div>
                         </li>
@@ -1330,7 +1589,7 @@ export function AuditorWorkspace({
                             Disbursed & Settled
                           </div>
                           <div className="text-[11px] text-slate-500">
-                            {reviewPayment.payer?.full_name || 'Preparer'} ·{' '}
+                            {reviewPayment.payer?.full_name || '—'} ·{' '}
                             {formatDateTime(reviewPayment.paid_at)}
                           </div>
                         </li>
@@ -1340,10 +1599,10 @@ export function AuditorWorkspace({
                         <li className="ml-4">
                           <span className="absolute -left-[5px] mt-1 w-2 h-2 rounded-full bg-emerald-700 ring-2 ring-white" />
                           <div className="font-bold text-emerald-800">
-                            Audited & Locked
+                            Audited
                           </div>
                           <div className="text-[11px] text-emerald-700 font-medium">
-                            {reviewPayment.auditor?.full_name || 'Auditor'} ·{' '}
+                            {reviewPayment.auditor?.full_name || '—'} ·{' '}
                             {formatDateTime(reviewPayment.audited_at)}
                           </div>
                         </li>
@@ -1606,11 +1865,100 @@ export function AuditorWorkspace({
                       </div>
                     )}
 
+                    {selectedBatchItemIds.size > 0 && (() => {
+                      const selectedBatchRows = batchChildren.filter((c) =>
+                        selectedBatchItemIds.has(c.id)
+                      );
+                      if (selectedBatchRows.length === 0) return null;
+                      const selectedBatchSum = round2(
+                        selectedBatchRows.reduce(
+                          (sum, c) => sum + Number(c.net_payable || 0),
+                          0
+                        )
+                      );
+                      return (
+                        <div className="rounded-xl border border-brand/35 bg-brand-tint/70 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="text-xs font-bold text-slate-900 tabular-nums flex items-center gap-2 flex-wrap">
+                              <span className="px-2 py-0.5 rounded-full bg-brand text-white text-[11px] font-bold">
+                                {selectedBatchRows.length} selected
+                              </span>
+                              <span>
+                                Combined Total:{' '}
+                                <span className="text-brand">
+                                  {formatINR(selectedBatchSum)}
+                                </span>
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-600 font-medium truncate">
+                              {formatINRInWords(selectedBatchSum)}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() =>
+                                handleCopyAmount(selectedBatchSum, 'Batch Selected Total')
+                              }
+                              className="h-7 px-2.5 text-[11px] font-semibold bg-white cursor-pointer"
+                            >
+                              <Copy className="w-3 h-3 mr-1" />
+                              Copy
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setSelectedBatchItemIds(new Set())}
+                              className="h-7 px-2.5 text-[11px] font-semibold bg-white cursor-pointer"
+                            >
+                              Clear
+                            </Button>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
                     <div className="rounded-xl border border-slate-200 overflow-hidden bg-white">
                       <div className="overflow-x-auto">
                         <table className="w-full text-left border-collapse text-xs">
                           <thead>
                             <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                              <th className="py-2.5 pl-3 pr-1 w-8">
+                                <input
+                                  type="checkbox"
+                                  aria-label="Select all batch payments"
+                                  checked={
+                                    batchChildren.length > 0 &&
+                                    batchChildren.every((c) => selectedBatchItemIds.has(c.id))
+                                  }
+                                  ref={(el) => {
+                                    if (!el) return;
+                                    const some = batchChildren.some((c) =>
+                                      selectedBatchItemIds.has(c.id)
+                                    );
+                                    const all =
+                                      batchChildren.length > 0 &&
+                                      batchChildren.every((c) => selectedBatchItemIds.has(c.id));
+                                    el.indeterminate = some && !all;
+                                  }}
+                                  onChange={() => {
+                                    const allSelected =
+                                      batchChildren.length > 0 &&
+                                      batchChildren.every((c) => selectedBatchItemIds.has(c.id));
+                                    if (allSelected) {
+                                      setSelectedBatchItemIds(new Set());
+                                    } else {
+                                      setSelectedBatchItemIds(
+                                        new Set(batchChildren.map((c) => c.id))
+                                      );
+                                    }
+                                  }}
+                                  className="w-3.5 h-3.5 rounded border-slate-300 text-brand focus:ring-brand cursor-pointer align-middle"
+                                />
+                              </th>
                               <th className="py-2.5 px-3">Payee & Mode</th>
                               <th className="py-2.5 px-3">UTR / Cheque</th>
                               <th className="py-2.5 px-3 text-right">Net Payable</th>
@@ -1619,10 +1967,8 @@ export function AuditorWorkspace({
                           </thead>
                           <tbody className="divide-y divide-slate-200">
                             {batchChildren.map((item) => {
-                              const partyName =
-                                item.vendor?.party_name ||
-                                item.vendor?.name ||
-                                'Vendor';
+                              const payee = getPaymentPayeeDisplay(item);
+                              const partyName = payee.displayName;
                               const acct =
                                 item.vendor?.account_number ||
                                 item.vendor?.bank_account_no;
@@ -1632,15 +1978,41 @@ export function AuditorWorkspace({
                               const isFlaggedRow = item.audit_status === 'FLAGGED';
                               const isRowBusy = auditingRowId === item.id;
                               const isFlagInputOpen = rowFlagTargetId === item.id;
+                              const isBatchItemSelected = selectedBatchItemIds.has(item.id);
 
                               return (
                                 <React.Fragment key={item.id}>
-                                  <tr className="hover:bg-slate-50/50 align-top">
+                                  <tr
+                                    className={`align-top transition-colors ${
+                                      isBatchItemSelected
+                                        ? 'bg-brand/5 hover:bg-brand/10'
+                                        : 'hover:bg-slate-50/50'
+                                    }`}
+                                  >
+                                    <td
+                                      className="py-2.5 pl-3 pr-1 w-8"
+                                      onClick={(e) => e.stopPropagation()}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        aria-label={`Select batch payment for ${partyName}`}
+                                        checked={isBatchItemSelected}
+                                        onChange={() => toggleBatchItemSelection(item.id)}
+                                        className="w-3.5 h-3.5 rounded border-slate-300 text-brand focus:ring-brand cursor-pointer mt-0.5"
+                                      />
+                                    </td>
                                     <td className="py-2.5 px-3">
                                       <div className="space-y-1">
-                                        <p className="font-semibold text-slate-900">
-                                          {partyName}
-                                        </p>
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                          <p className="font-semibold text-slate-900">
+                                            {partyName}
+                                          </p>
+                                          {payee.isDirectBill && (
+                                            <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-100 text-sky-800 border border-sky-200 shrink-0">
+                                              Direct Bill
+                                            </span>
+                                          )}
+                                        </div>
                                         <div className="flex items-center gap-1.5 flex-wrap">
                                           <PaymentModeBadge
                                             mode={item.payment_mode}
@@ -1737,7 +2109,7 @@ export function AuditorWorkspace({
 
                                   {isFlagInputOpen && (
                                     <tr className="bg-rose-50/50">
-                                      <td colSpan={4} className="px-3 py-2">
+                                      <td colSpan={5} className="px-3 py-2">
                                         <div className="flex items-center gap-2">
                                           <input
                                             type="text"
@@ -1954,6 +2326,90 @@ export function AuditorWorkspace({
           })()}
         </SheetContent>
       </Sheet>
+
+      {/* Bottom scroll spacer when sticky combined calculator bar is open */}
+      {selectedCount > 0 && <div className="h-28 sm:h-24" aria-hidden="true" />}
+
+      {/* STICKY FLOATING COMBINED TOTAL BAR (MAIN /audit VIEW) */}
+      {selectedCount > 0 && (
+        <div
+          role="region"
+          aria-label="Selected payments combined calculator"
+          className="fixed left-1/2 -translate-x-1/2 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-4 z-40 w-[calc(100%-1.5rem)] max-w-5xl rounded-2xl border border-brand/35 bg-white shadow-2xl p-3 sm:px-5 sm:py-3.5 animate-in fade-in slide-in-from-bottom-2"
+        >
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            {/* Left: Count + Gross / TDS Pill */}
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-brand text-white text-xs font-bold tabular-nums">
+                {selectedCount} payment{selectedCount === 1 ? '' : 's'} selected
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 border border-slate-200 text-[11px] font-medium text-slate-700 tabular-nums">
+                <span>Gross {formatINR(combinedGross)}</span>
+                <span className="text-slate-400">·</span>
+                <span>TDS {combinedTds > 0 ? formatINR(combinedTds) : '₹0'}</span>
+              </span>
+            </div>
+
+            {/* Center: Prominent Combined Net Total + Words */}
+            <div className="min-w-0 md:text-center">
+              <div className="text-sm sm:text-base font-extrabold text-slate-900 tabular-nums">
+                Combined Total: <span className="text-brand">{formatINR(combinedNetPayable)}</span>
+              </div>
+              <div className="text-[11px] text-slate-500 font-medium leading-snug truncate">
+                {formatINRInWords(combinedNetPayable)}
+              </div>
+            </div>
+
+            {/* Right: Copy Total + Clear + Bulk Mark Audited */}
+            <div className="flex items-center gap-2 flex-wrap md:justify-end shrink-0">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handleCopyAmount(combinedNetPayable, 'Combined Total')}
+                className="min-h-[36px] text-xs font-semibold cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5 mr-1.5" />
+                <span>Copy Total</span>
+              </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isBulkAuditing}
+                onClick={() => setSelectedAuditIds(new Set())}
+                className="min-h-[36px] text-xs font-semibold cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5 mr-1" />
+                <span>Clear</span>
+              </Button>
+
+              {canAudit && unauditedSelectedIds.length > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={isBulkAuditing}
+                  onClick={handleBulkMarkAudited}
+                  className="min-h-[36px] bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3.5 shadow-sm cursor-pointer"
+                >
+                  {isBulkAuditing ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                      <span>Auditing...</span>
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck className="w-3.5 h-3.5 mr-1.5" />
+                      <span>Mark Audited ({unauditedSelectedIds.length})</span>
+                    </>
+                  )}
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

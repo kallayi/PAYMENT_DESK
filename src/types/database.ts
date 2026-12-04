@@ -63,6 +63,7 @@ export type Company = {
 export type Profile = {
   id: string;
   full_name: string;
+  username?: string | null;
   role: UserRole;
   is_admin: boolean;
   is_active: boolean;
@@ -109,6 +110,7 @@ export type Vendor = {
   beneficiary_name?: string;
   account_number?: string;
   ifsc_code?: string | null;
+  bank_name?: string | null;
   whatsapp_number?: string | null;
   remarks?: string | null;
   notes?: string | null;
@@ -124,7 +126,9 @@ export type PaymentItem = {
   id: string;
   company_id?: string;
   sheet_date: string;
-  vendor_id: string;
+  vendor_id: string | null;
+  is_direct_bill?: boolean;
+  payee_name?: string | null;
   source_bank_id: string;
   invoice_ref: string;
   due_date: string;
@@ -162,7 +166,7 @@ export type PaymentItem = {
   updated_at: string;
 
   // Joined relations
-  vendor?: Vendor;
+  vendor?: Vendor | null;
   source_bank?: CompanyBank;
   creator?: Profile;
   verifier?: Profile | null;
@@ -222,6 +226,7 @@ export type VendorAccountRequest = {
   beneficiary_name: string;
   account_number: string;
   ifsc_code: string;
+  bank_name?: string | null;
   whatsapp_number: string | null;
   remarks: string | null;
   bank_beneficiary_code: string | null;
@@ -254,6 +259,7 @@ export type PaymentRequest = {
   id: string;
   company_id: string;
   vendor_id: string | null;
+  is_direct_bill?: boolean;
   unlisted_vendor_name: string | null;
   gross_amount: number;
   invoice_ref: string | null;
@@ -378,6 +384,7 @@ export type Database = {
           beneficiary_name?: string;
           account_number?: string;
           ifsc_code?: string | null;
+          bank_name?: string | null;
           whatsapp_number?: string | null;
           remarks?: string | null;
           notes?: string | null;
@@ -421,7 +428,9 @@ export type Database = {
           id?: string;
           company_id?: string;
           sheet_date?: string;
-          vendor_id: string;
+          vendor_id?: string | null;
+          is_direct_bill?: boolean;
+          payee_name?: string | null;
           source_bank_id: string;
           invoice_ref: string;
           due_date: string;
@@ -511,6 +520,7 @@ export type Database = {
           beneficiary_name: string;
           account_number: string;
           ifsc_code: string;
+          bank_name?: string | null;
           whatsapp_number?: string | null;
           remarks?: string | null;
           bank_beneficiary_code?: string | null;
@@ -539,6 +549,7 @@ export type Database = {
           id?: string;
           company_id: string;
           vendor_id?: string | null;
+          is_direct_bill?: boolean;
           unlisted_vendor_name?: string | null;
           gross_amount: number;
           invoice_ref?: string | null;

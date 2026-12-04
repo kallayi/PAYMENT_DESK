@@ -13,6 +13,7 @@ import {
 } from '@/components/vendors/vendor-approvals-panel';
 import { PaymentUrlSync, usePaymentHighlight } from '@/components/layout/payment-url-sync';
 import { leanVendorSchema, type LeanVendorInput } from '@/lib/validators';
+import { getBankNameFromIfsc, resolveBankNameFromIfsc } from '@/lib/bank-names';
 import type { Company, UserRole, Vendor, VendorAccountRequest } from '@/types/database';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -112,6 +113,9 @@ export function VendorManagement({
   const canRequestVendor =
     userRole === 'PREPARER' || userRole === 'VERIFIER' || isAdmin;
 
+  const [addBankManuallyEdited, setAddBankManuallyEdited] = React.useState(false);
+  const [editBankManuallyEdited, setEditBankManuallyEdited] = React.useState(false);
+
   // React Hook Form for Add Vendor
   const addForm = useForm<LeanVendorInput>({
     resolver: zodResolver(leanVendorSchema),
@@ -120,6 +124,7 @@ export function VendorManagement({
       beneficiary_name: '',
       account_number: '',
       ifsc_code: '',
+      bank_name: '',
       remarks: '',
     },
   });
@@ -132,6 +137,7 @@ export function VendorManagement({
       beneficiary_name: '',
       account_number: '',
       ifsc_code: '',
+      bank_name: '',
       remarks: '',
     },
   });
@@ -144,28 +150,35 @@ export function VendorManagement({
         (v.party_name || v.name || '').toLowerCase().includes(q) ||
         (v.beneficiary_name || '').toLowerCase().includes(q) ||
         (v.account_number || v.bank_account_no || '').toLowerCase().includes(q) ||
-        (v.ifsc_code || '').toLowerCase().includes(q)
+        (v.ifsc_code || '').toLowerCase().includes(q) ||
+        (v.bank_name || getBankNameFromIfsc(v.ifsc_code)).toLowerCase().includes(q)
     );
   }, [vendors, search]);
 
   function openCreateModal() {
+    setAddBankManuallyEdited(false);
     addForm.reset({
       party_name: '',
       beneficiary_name: '',
       account_number: '',
       ifsc_code: '',
+      bank_name: '',
       remarks: '',
     });
     setIsAddModalOpen(true);
   }
 
   function openEditModal(vendor: Vendor) {
+    const autoBank = resolveBankNameFromIfsc(vendor.ifsc_code);
+    const existingBank = (vendor.bank_name || '').trim();
+    setEditBankManuallyEdited(Boolean(existingBank && existingBank !== autoBank));
     setEditingVendor(vendor);
     editForm.reset({
       party_name: vendor.party_name || vendor.name,
       beneficiary_name: vendor.beneficiary_name || vendor.name,
       account_number: vendor.account_number || vendor.bank_account_no || '',
       ifsc_code: vendor.ifsc_code || '',
+      bank_name: existingBank || autoBank,
       remarks: vendor.remarks || vendor.notes || '',
     });
   }
@@ -423,7 +436,7 @@ export function VendorManagement({
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search by trade name, beneficiary, or IFSC..."
+          placeholder="Search by trade name, beneficiary, bank, or IFSC..."
           className="w-full min-h-[40px] pl-9 pr-3 rounded-lg border border-slate-200 bg-white text-xs text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#7F1D1D]"
         />
       </div>
@@ -437,6 +450,7 @@ export function VendorManagement({
               <th className="py-3 px-3">Beneficiary Name (Bank A/C)</th>
               <th className="py-3 px-3">Account Number</th>
               <th className="py-3 px-3">IFSC Code</th>
+              <th className="py-3 px-3">Payable Bank</th>
               <th className="py-3 px-3">Status</th>
               {canManage && <th className="py-3 pl-3 pr-5 text-right">Actions</th>}
             </tr>
@@ -444,7 +458,7 @@ export function VendorManagement({
           <tbody className="divide-y divide-slate-100 text-sm">
             {filteredVendors.length === 0 ? (
               <tr>
-                <td colSpan={canManage ? 6 : 5} className="py-12 text-center text-xs text-slate-500">
+                <td colSpan={canManage ? 7 : 6} className="py-12 text-center text-xs text-slate-500">
                   <div className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center mx-auto mb-2 text-slate-400">
                     <Building2 className="w-4 h-4" />
                   </div>
@@ -457,6 +471,8 @@ export function VendorManagement({
                 const benName = v.beneficiary_name || v.name;
                 const accNo = v.account_number || v.bank_account_no;
                 const bankChip = getBankChip(v.ifsc_code);
+                const payableBank =
+                  (v.bank_name || '').trim() || getBankNameFromIfsc(v.ifsc_code);
 
                 return (
                   <tr key={v.id} className="hover:bg-slate-50/70 transition-colors">
@@ -485,6 +501,9 @@ export function VendorManagement({
                           </span>
                         )}
                       </div>
+                    </td>
+                    <td className="py-3.5 px-3 text-xs font-medium text-slate-700">
+                      {payableBank}
                     </td>
                     <td className="py-3.5 px-3">
                       <span
@@ -543,6 +562,8 @@ export function VendorManagement({
             const benName = v.beneficiary_name || v.name;
             const accNo = v.account_number || v.bank_account_no;
             const bankChip = getBankChip(v.ifsc_code);
+            const payableBank =
+              (v.bank_name || '').trim() || getBankNameFromIfsc(v.ifsc_code);
 
             return (
               <div
@@ -582,6 +603,10 @@ export function VendorManagement({
                       {bankChip.label}
                     </span>
                   )}
+                </div>
+
+                <div className="text-xs text-slate-600">
+                  Payable Bank: <span className="font-semibold text-slate-800">{payableBank}</span>
                 </div>
 
                 {v.remarks && (
@@ -683,25 +708,26 @@ export function VendorManagement({
               )}
             </div>
 
+            <div>
+              <Label htmlFor="av-acc" className="block text-xs font-semibold text-slate-700 mb-1">
+                Account Number <span className="text-rose-600">*</span>
+              </Label>
+              <Input
+                id="av-acc"
+                type="text"
+                {...addForm.register('account_number')}
+                placeholder="e.g. 918020012345678"
+                disabled={isPending}
+                className="w-full min-h-[42px] font-mono tabular-nums"
+              />
+              {addForm.formState.errors.account_number && (
+                <p className="text-[11px] text-rose-600 mt-1">
+                  {addForm.formState.errors.account_number.message}
+                </p>
+              )}
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <Label htmlFor="av-acc" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Account Number <span className="text-rose-600">*</span>
-                </Label>
-                <Input
-                  id="av-acc"
-                  type="text"
-                  {...addForm.register('account_number')}
-                  placeholder="e.g. 918020012345678"
-                  disabled={isPending}
-                  className="w-full min-h-[42px] font-mono tabular-nums"
-                />
-                {addForm.formState.errors.account_number && (
-                  <p className="text-[11px] text-rose-600 mt-1">
-                    {addForm.formState.errors.account_number.message}
-                  </p>
-                )}
-              </div>
               <div>
                 <Label htmlFor="av-ifsc" className="block text-xs font-semibold text-slate-700 mb-1">
                   IFSC Code (11-chars) <span className="text-rose-600">*</span>
@@ -711,7 +737,13 @@ export function VendorManagement({
                   type="text"
                   maxLength={11}
                   {...addForm.register('ifsc_code')}
-                  onChange={(e) => addForm.setValue('ifsc_code', e.target.value.toUpperCase())}
+                  onChange={(e) => {
+                    const nextIfsc = e.target.value.toUpperCase();
+                    addForm.setValue('ifsc_code', nextIfsc);
+                    if (!addBankManuallyEdited) {
+                      addForm.setValue('bank_name', resolveBankNameFromIfsc(nextIfsc));
+                    }
+                  }}
                   placeholder="e.g. UTIB0001462"
                   disabled={isPending}
                   className="w-full min-h-[42px] uppercase font-mono font-bold"
@@ -721,6 +753,24 @@ export function VendorManagement({
                     {addForm.formState.errors.ifsc_code.message}
                   </p>
                 )}
+              </div>
+              <div>
+                <Label htmlFor="av-bank" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Payable Bank
+                </Label>
+                <Input
+                  id="av-bank"
+                  type="text"
+                  {...addForm.register('bank_name')}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    addForm.setValue('bank_name', val);
+                    setAddBankManuallyEdited(val.trim().length > 0);
+                  }}
+                  placeholder="Auto-fills from IFSC"
+                  disabled={isPending}
+                  className="w-full min-h-[42px]"
+                />
               </div>
             </div>
 
@@ -816,24 +866,25 @@ export function VendorManagement({
               )}
             </div>
 
+            <div>
+              <Label htmlFor="ev-acc" className="block text-xs font-semibold text-slate-700 mb-1">
+                Account Number <span className="text-rose-600">*</span>
+              </Label>
+              <Input
+                id="ev-acc"
+                type="text"
+                {...editForm.register('account_number')}
+                disabled={isPending}
+                className="w-full min-h-[42px] font-mono tabular-nums"
+              />
+              {editForm.formState.errors.account_number && (
+                <p className="text-[11px] text-rose-600 mt-1">
+                  {editForm.formState.errors.account_number.message}
+                </p>
+              )}
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <Label htmlFor="ev-acc" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Account Number <span className="text-rose-600">*</span>
-                </Label>
-                <Input
-                  id="ev-acc"
-                  type="text"
-                  {...editForm.register('account_number')}
-                  disabled={isPending}
-                  className="w-full min-h-[42px] font-mono tabular-nums"
-                />
-                {editForm.formState.errors.account_number && (
-                  <p className="text-[11px] text-rose-600 mt-1">
-                    {editForm.formState.errors.account_number.message}
-                  </p>
-                )}
-              </div>
               <div>
                 <Label htmlFor="ev-ifsc" className="block text-xs font-semibold text-slate-700 mb-1">
                   IFSC Code (11-chars) <span className="text-rose-600">*</span>
@@ -843,7 +894,13 @@ export function VendorManagement({
                   type="text"
                   maxLength={11}
                   {...editForm.register('ifsc_code')}
-                  onChange={(e) => editForm.setValue('ifsc_code', e.target.value.toUpperCase())}
+                  onChange={(e) => {
+                    const nextIfsc = e.target.value.toUpperCase();
+                    editForm.setValue('ifsc_code', nextIfsc);
+                    if (!editBankManuallyEdited) {
+                      editForm.setValue('bank_name', resolveBankNameFromIfsc(nextIfsc));
+                    }
+                  }}
                   disabled={isPending}
                   className="w-full min-h-[42px] uppercase font-mono font-bold"
                 />
@@ -852,6 +909,24 @@ export function VendorManagement({
                     {editForm.formState.errors.ifsc_code.message}
                   </p>
                 )}
+              </div>
+              <div>
+                <Label htmlFor="ev-bank" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Payable Bank
+                </Label>
+                <Input
+                  id="ev-bank"
+                  type="text"
+                  {...editForm.register('bank_name')}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    editForm.setValue('bank_name', val);
+                    setEditBankManuallyEdited(val.trim().length > 0);
+                  }}
+                  placeholder="Auto-fills from IFSC"
+                  disabled={isPending}
+                  className="w-full min-h-[42px]"
+                />
               </div>
             </div>
 

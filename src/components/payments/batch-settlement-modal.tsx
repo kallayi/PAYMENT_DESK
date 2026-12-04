@@ -39,6 +39,7 @@ import {
 import {
   formatHumanDate,
   formatINR,
+  getPaymentPayeeDisplay,
   getTodayISTDateString,
   round2,
 } from '@/lib/format';
@@ -218,6 +219,7 @@ function matchBankReportRows(
         normalizeName(item.vendor?.beneficiary_name),
         normalizeName(item.vendor?.party_name),
         normalizeName(item.vendor?.name),
+        normalizeName(item.payee_name),
       ].filter(Boolean)
     );
     if (candidateNames.size === 0) continue;
@@ -657,7 +659,7 @@ export function BatchSettlementModal({
       setReceiptFileName(uploadRes.data.fileName || file.name);
       setReceiptMimeType(
         file.type ||
-          (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/*')
+        (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/*')
       );
 
       const signedRes = await getSignedFileUrl(
@@ -864,11 +866,8 @@ export function BatchSettlementModal({
 
                 <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden bg-white">
                   {settledResult.payments.map((payment) => {
-                    const vendorName =
-                      payment.vendor?.party_name ||
-                      payment.vendor?.name ||
-                      payment.vendor?.beneficiary_name ||
-                      'Beneficiary';
+                    const payee = getPaymentPayeeDisplay(payment);
+                    const vendorName = payee.displayName;
                     const refText =
                       payment.payment_mode === 'CHEQUE'
                         ? payment.cheque_number
@@ -886,6 +885,11 @@ export function BatchSettlementModal({
                             <span className="text-sm font-semibold text-slate-900 truncate">
                               {vendorName}
                             </span>
+                            {payee.isDirectBill && (
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-100 text-sky-800 border border-sky-200 shrink-0">
+                                Direct Bill
+                              </span>
+                            )}
                             <PaymentModeBadge mode={payment.payment_mode} />
                             {payment.receipt_sent_at && (
                               <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
@@ -976,7 +980,7 @@ export function BatchSettlementModal({
                   className={cn(
                     'space-y-4',
                     showSplitPdfPane &&
-                      'lg:col-span-7 lg:overflow-y-auto lg:pr-1.5 lg:max-h-[calc(90dvh-165px)]'
+                    'lg:col-span-7 lg:overflow-y-auto lg:pr-1.5 lg:max-h-[calc(90dvh-165px)]'
                   )}
                 >
                   {/* Slim 1-Row Batch Metadata Strip */}
@@ -1020,8 +1024,8 @@ export function BatchSettlementModal({
                           {uniqueBankNames.length === 1
                             ? uniqueBankNames[0]
                             : uniqueBankNames.length > 1
-                            ? `${uniqueBankNames.length} Banks`
-                            : 'Batch'}
+                              ? `${uniqueBankNames.length} Banks`
+                              : 'Batch'}
                         </span>
                       </span>
                       <span className="text-xs sm:text-sm font-bold text-slate-900 tabular-nums shrink-0">
@@ -1159,11 +1163,8 @@ export function BatchSettlementModal({
                             const showGroupHeader =
                               distinctGroupCount > 1 && groupKey !== prevGroupKey;
 
-                            const vendorName =
-                              item.vendor?.party_name ||
-                              item.vendor?.name ||
-                              item.vendor?.beneficiary_name ||
-                              'Beneficiary';
+                            const payee = getPaymentPayeeDisplay(item);
+                            const vendorName = payee.displayName;
                             const accountNo =
                               item.vendor?.account_number || item.vendor?.bank_account_no;
                             const ref = rowRefs[item.id] || {
@@ -1201,9 +1202,16 @@ export function BatchSettlementModal({
                                 >
                                   <td className="py-2.5 px-3">
                                     <div className="space-y-1">
-                                      <p className="text-xs font-semibold text-slate-900">
-                                        {vendorName}
-                                      </p>
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <p className="text-xs font-semibold text-slate-900">
+                                          {vendorName}
+                                        </p>
+                                        {payee.isDirectBill && (
+                                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-100 text-sky-800 border border-sky-200 shrink-0">
+                                            Direct Bill
+                                          </span>
+                                        )}
+                                      </div>
                                       <div className="flex items-center gap-1.5 flex-wrap">
                                         <BankBadge
                                           shortName={
@@ -1282,8 +1290,8 @@ export function BatchSettlementModal({
                                             isDupUtr
                                               ? 'border-rose-400 focus:ring-rose-200 focus:border-rose-500 bg-rose-50/40'
                                               : isHighlighted
-                                              ? 'border-emerald-400 ring-2 ring-emerald-200'
-                                              : 'border-slate-200 focus:ring-brand/20 focus:border-brand'
+                                                ? 'border-emerald-400 ring-2 ring-emerald-200'
+                                                : 'border-slate-200 focus:ring-brand/20 focus:border-brand'
                                           )}
                                         />
                                         {isDupUtr && (
@@ -1325,11 +1333,8 @@ export function BatchSettlementModal({
                         const showGroupHeader =
                           distinctGroupCount > 1 && groupKey !== prevGroupKey;
 
-                        const vendorName =
-                          item.vendor?.party_name ||
-                          item.vendor?.name ||
-                          item.vendor?.beneficiary_name ||
-                          'Beneficiary';
+                        const payee = getPaymentPayeeDisplay(item);
+                        const vendorName = payee.displayName;
                         const ref = rowRefs[item.id] || {
                           utr_number: '',
                           cheque_number: '',
@@ -1360,9 +1365,16 @@ export function BatchSettlementModal({
                             >
                               <div className="flex items-start justify-between gap-2">
                                 <div className="min-w-0 space-y-1">
-                                  <p className="text-xs font-semibold text-slate-900 truncate">
-                                    {vendorName}
-                                  </p>
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <p className="text-xs font-semibold text-slate-900 truncate">
+                                      {vendorName}
+                                    </p>
+                                    {payee.isDirectBill && (
+                                      <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-100 text-sky-800 border border-sky-200 shrink-0">
+                                        Direct Bill
+                                      </span>
+                                    )}
+                                  </div>
                                   <div className="flex items-center gap-1.5 flex-wrap">
                                     <PaymentModeBadge mode={item.payment_mode} compact />
                                     <BankBadge
@@ -1445,8 +1457,8 @@ export function BatchSettlementModal({
                                       isDupUtr
                                         ? 'border-rose-400 focus:ring-rose-200 focus:border-rose-500 bg-rose-50/40'
                                         : isHighlighted
-                                        ? 'border-emerald-400 ring-2 ring-emerald-200'
-                                        : 'border-slate-200 focus:ring-brand/20 focus:border-brand'
+                                          ? 'border-emerald-400 ring-2 ring-emerald-200'
+                                          : 'border-slate-200 focus:ring-brand/20 focus:border-brand'
                                     )}
                                   />
                                   {isDupUtr && (

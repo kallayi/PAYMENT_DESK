@@ -44,7 +44,7 @@ import {
   notifyPreparerBankReleased,
 } from '@/actions/payments';
 import { getSignedFileUrl } from '@/actions/storage';
-import { formatHumanDate, formatINR, formatShortDate } from '@/lib/format';
+import { formatHumanDate, formatINR, formatShortDate, getPaymentPayeeDisplay } from '@/lib/format';
 import type {
   CompanyBank,
   PaymentItem,
@@ -357,7 +357,7 @@ export function OwnerApprovalsView({
     .filter((p) => {
       if (!searchQuery.trim()) return true;
       const q = searchQuery.toLowerCase();
-      const party = (p.vendor?.party_name || p.vendor?.name || '').toLowerCase();
+      const party = getPaymentPayeeDisplay(p).displayName.toLowerCase();
       const ref = (p.invoice_ref || '').toLowerCase();
       const purpose = (p.purpose || '').toLowerCase();
       return party.includes(q) || ref.includes(q) || purpose.includes(q);
@@ -452,7 +452,7 @@ export function OwnerApprovalsView({
       prev.map((p) => (p.id === targetItem.id ? optimisticApproved : p))
     );
     toast.success(
-      `Approved ${formatINR(targetItem.net_payable)} for ${targetItem.vendor?.party_name || targetItem.vendor?.name}`
+      `Approved ${formatINR(targetItem.net_payable)} for ${getPaymentPayeeDisplay(targetItem).displayName}`
     );
 
     try {
@@ -637,14 +637,9 @@ export function OwnerApprovalsView({
       {/* HEADER (Desktop/tablet — mobile top bar already shows active title) */}
       <div className="hidden sm:flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-200">
         <div className="min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900">
-              Authorization & Approvals — {companyName}
-            </h1>
-            <span className="px-2 py-0.5 rounded text-[11px] sm:text-xs font-semibold bg-brand/10 text-brand shrink-0">
-              Approver Authorization
-            </span>
-          </div>
+          <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900">
+            Authorization & Approvals — {companyName}
+          </h1>
           <p className="text-xs text-slate-500 mt-1">
             Authorize disbursements with real-time available cash balance projection. Zero manual edits to maintain audit trail.
           </p>
@@ -768,7 +763,7 @@ export function OwnerApprovalsView({
               {formatINR(scopedPendingVerificationTotal)}
             </div>
             <div className="hidden sm:block text-[11px] text-amber-700 font-medium mt-1 leading-tight">
-              {scopedPendingVerificationItems.length} with Verifier
+              {scopedPendingVerificationItems.length} pending verification
             </div>
           </div>
         </div>
@@ -1003,7 +998,7 @@ export function OwnerApprovalsView({
               ? 'bg-slate-900 text-white shadow-sm'
               : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
             }`}
-          title="Approver direct override when Senior Accountant is absent"
+          title="Direct approval override"
         >
           <span>Awaiting Verification (Override)</span>
           <span className="tabular-nums text-[11px] px-1.5 py-0.5 rounded-full bg-slate-200 text-slate-800">
@@ -1257,7 +1252,7 @@ export function OwnerApprovalsView({
           <form onSubmit={handleConfirmReject} className="space-y-4 py-2">
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1">
               <div className="font-semibold text-slate-900">
-                {rejectingItem?.vendor?.party_name || rejectingItem?.vendor?.name}
+                {rejectingItem ? getPaymentPayeeDisplay(rejectingItem).displayName : ''}
               </div>
               <div className="text-slate-500">
                 Invoice Ref: {rejectingItem?.invoice_ref} • Net Amount: {formatINR(rejectingItem?.net_payable || 0)}

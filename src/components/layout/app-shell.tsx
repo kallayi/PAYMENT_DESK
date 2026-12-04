@@ -11,6 +11,7 @@ import {
   Building2,
   LogOut,
   Loader2,
+  KeyRound,
   Bell,
   CalendarClock,
   ShieldCheck,
@@ -22,6 +23,7 @@ import type { Company, Notification, Profile, UserRole } from '@/types/database'
 import { PaymentDeskLogo } from '@/components/layout/payment-desk-logo';
 import { CompanySwitcher } from '@/components/layout/company-switcher';
 import { NotificationBell, PushOptInBanner } from '@/components/layout/notification-bell';
+import { ChangePasswordModal } from '@/components/layout/change-password-modal';
 import { ThemeToggle } from '@/components/layout/theme-provider';
 import { RealtimeSync } from '@/components/layout/realtime-sync';
 import {
@@ -68,19 +70,29 @@ function getRoleHomePath(role: UserRole, isAdmin: boolean = false): string {
   }
 }
 
-function getRoleDisplay(role: UserRole) {
+function getRoleLabel(role: UserRole): string {
   switch (role) {
     case 'APPROVER':
-      return { label: 'Approver', color: 'bg-[#7F1D1D] text-white' };
-    case 'VERIFIER':
-      return { label: 'Verifier', color: 'bg-amber-100 text-amber-900 border border-amber-200' };
+      return 'Owner';
     case 'PREPARER':
-      return { label: 'Preparer', color: 'bg-blue-50 text-blue-700 border border-blue-200' };
+      return 'Preparer';
+    case 'VERIFIER':
+      return 'Verifier';
     case 'AUDITOR':
-      return { label: 'Auditor', color: 'bg-purple-100 text-purple-900 border border-purple-200' };
+      return 'Auditor';
     default:
-      return { label: role, color: 'bg-slate-100 text-slate-800' };
+      return role;
   }
+}
+
+function RoleChip({ role, className = '' }: { role: UserRole; className?: string }) {
+  return (
+    <span
+      className={`shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 ${className}`}
+    >
+      {getRoleLabel(role)}
+    </span>
+  );
 }
 
 function getNavItems(
@@ -282,19 +294,6 @@ function MobileBottomNavLinks({
   );
 }
 
-function getRoleSubtitle(role: UserRole): string {
-  switch (role) {
-    case 'APPROVER':
-      return 'Approver Review & Approval';
-    case 'PREPARER':
-      return 'Accounts Preparation & Execution';
-    case 'VERIFIER':
-      return 'Senior Accountant Verification';
-    default:
-      return 'Read-Only Financial Auditor';
-  }
-}
-
 export function AppShell({
   profile,
   pendingCount = 0,
@@ -308,6 +307,7 @@ export function AppShell({
 }: AppShellProps) {
   const pathname = usePathname();
   const [isSignOutOpen, setIsSignOutOpen] = React.useState(false);
+  const [isChangePasswordOpen, setIsChangePasswordOpen] = React.useState(false);
   const [isLoggingOut, startLogoutTransition] = React.useTransition();
 
   const activeCompanyCode = activeCompany?.code?.toUpperCase() || 'INDFURN';
@@ -327,7 +327,6 @@ export function AppShell({
     pendingVendorCount
   );
   const mobileNavItems = getMobileNavItems(navItems);
-  const roleDisplay = getRoleDisplay(profile.role);
   const pageTitle = getPageTitle(pathname, activeCompany?.name);
   const mobilePageTitle = getMobilePageTitle(pathname);
 
@@ -379,27 +378,26 @@ export function AppShell({
         {/* User Profile & Sign Out Footer */}
         <div className="p-3 border-t border-slate-200/80 bg-slate-50/50">
           <div className="px-2.5 py-1.5 mb-1.5">
-            <div className="flex items-center justify-between gap-1.5 mb-0.5">
-              <span className="text-xs font-bold text-slate-900 truncate">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-bold text-slate-900 truncate">
                 {profile.full_name}
-              </span>
-              <div className="flex items-center gap-1 shrink-0">
-                {profile.is_admin && (
-                  <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-900 text-white">
-                    Admin
-                  </span>
-                )}
-                <span
-                  className={`text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ${roleDisplay.color}`}
-                >
-                  {roleDisplay.label}
-                </span>
               </div>
+              <RoleChip role={profile.role} />
             </div>
-            <div className="text-[11px] text-slate-500 truncate">
-              {getRoleSubtitle(profile.role)}
-            </div>
+            {profile.username && (
+              <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                @{profile.username}
+              </div>
+            )}
           </div>
+          <button
+            type="button"
+            onClick={() => setIsChangePasswordOpen(true)}
+            className="w-full h-8 px-2.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 flex items-center gap-2 transition-colors cursor-pointer mb-0.5"
+          >
+            <KeyRound className="w-3.5 h-3.5 text-slate-400" />
+            <span>Change Password</span>
+          </button>
           <button
             type="button"
             onClick={() => setIsSignOutOpen(true)}
@@ -448,6 +446,8 @@ export function AppShell({
               activeCompany={activeCompany}
             />
 
+            <RoleChip role={profile.role} className="hidden lg:inline-flex" />
+
             <ThemeToggle />
 
             <NotificationBell
@@ -462,6 +462,16 @@ export function AppShell({
 
             <button
               type="button"
+              onClick={() => setIsChangePasswordOpen(true)}
+              aria-label="Change password"
+              title="Change password"
+              className="lg:hidden h-9 w-9 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 inline-flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <KeyRound className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
               onClick={() => setIsSignOutOpen(true)}
               disabled={isLoggingOut}
               aria-label="Sign out"
@@ -470,19 +480,6 @@ export function AppShell({
             >
               <LogOut className="w-4 h-4" />
             </button>
-
-            <div className="hidden lg:flex items-center gap-1.5">
-              {profile.is_admin && (
-                <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-900 text-white">
-                  Admin
-                </span>
-              )}
-              <span
-                className={`text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ${roleDisplay.color}`}
-              >
-                {roleDisplay.label}
-              </span>
-            </div>
 
             <button
               type="button"
@@ -567,6 +564,13 @@ export function AppShell({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ChangePasswordModal
+        open={isChangePasswordOpen}
+        onOpenChange={setIsChangePasswordOpen}
+        fullName={profile.full_name}
+        username={profile.username}
+      />
     </div>
   );
 }

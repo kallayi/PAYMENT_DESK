@@ -3,7 +3,7 @@
  * Strictly prevents CSV Formula Injection (CWE-1236) by neutralizing formula prefixes.
  */
 
-import { formatPaymentMode, sanitizeSpreadsheetText } from '@/lib/format';
+import { formatPaymentMode, getPaymentPayeeDisplay, sanitizeSpreadsheetText } from '@/lib/format';
 import type { PaymentItem } from '@/types/database';
 
 /**
@@ -48,8 +48,11 @@ export function generatePaymentsCSV(items: PaymentItem[]): string {
   ];
 
   const rows = items.map((item, index) => {
-    const partyName = item.vendor?.party_name || item.vendor?.name || 'Unknown Party';
-    const beneficiaryName = item.vendor?.beneficiary_name || partyName;
+    const payee = getPaymentPayeeDisplay(item);
+    const partyName = payee.isDirectBill
+      ? `${payee.displayName} (Direct Bill)`
+      : payee.displayName;
+    const beneficiaryName = payee.beneficiaryName;
     const refNo =
       item.payment_mode === 'CHEQUE' && item.cheque_number
         ? `CHQ #${item.cheque_number}${item.cheque_date ? ` (${item.cheque_date})` : ''}`

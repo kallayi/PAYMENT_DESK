@@ -30,10 +30,11 @@ import {
 } from '@/actions/payments';
 import { createVendor } from '@/actions/vendors';
 import { getSignedFileUrl } from '@/actions/storage';
-import { getBankNameFromIfsc } from '@/lib/bank-names';
+import { getBankNameFromIfsc, resolveBankNameFromIfsc } from '@/lib/bank-names';
 import { leanVendorSchema } from '@/lib/validators';
 import { formatINR, formatINRInWords, getCurrentISTInfo, getTodayISTDateString } from '@/lib/format';
 import { PurposeCombobox } from '@/components/payments/purpose-combobox';
+import { SearchableVendorPicker } from '@/components/vendors/searchable-vendor-picker';
 import { DatePicker } from '@/components/ui/date-picker';
 import { IndianAmountInput } from '@/components/ui/indian-amount-input';
 import type {
@@ -44,6 +45,17 @@ import type {
   RecurringReminder,
   Vendor,
 } from '@/types/database';
+
+type UnifiedPaymentMode = 'NEFT_RTGS' | 'IMPS' | 'CHEQUE' | 'DIRECT_BILL';
+
+const DIRECT_BILL_CHIPS = [
+  'KSEB',
+  'Airtel',
+  'BSNL',
+  'Water Bill',
+  'GST / Tax',
+  'Internet',
+] as const;
 
 interface PaymentFormSheetProps {
   open: boolean;
@@ -95,11 +107,9 @@ export function PaymentFormSheet({
   // Form Fields State
   const [sheetDate, setSheetDate] = React.useState<string>(() => getTodayISTDateString());
   const [dueDate, setDueDate] = React.useState<string>(() => getTodayISTDateString());
+  const [selectedMode, setSelectedMode] = React.useState<UnifiedPaymentMode>('NEFT_RTGS');
+  const [payeeName, setPayeeName] = React.useState<string>('');
   const [vendorId, setVendorId] = React.useState<string>('');
-
-  const [paymentMode, setPaymentMode] = React.useState<PaymentMode>('NEFT_RTGS');
-  const [chequeNumber, setChequeNumber] = React.useState<string>('');
-  const [chequeDate, setChequeDate] = React.useState<string>('');
 
   const [invoiceRef, setInvoiceRef] = React.useState<string>('');
   const [purpose, setPurpose] = React.useState<string>('');
@@ -152,6 +162,10 @@ export function PaymentFormSheet({
     if (!rem) return;
     if (rem.vendor_id) {
       setVendorId(rem.vendor_id);
+      if (selectedMode === 'DIRECT_BILL' || selectedMode === 'CHEQUE') {
+        setSelectedMode('NEFT_RTGS');
+        setPayeeName('');
+      }
     }
     if (!amount && rem.estimated_amount) {
       setAmount(String(rem.estimated_amount));
@@ -171,6 +185,8 @@ export function PaymentFormSheet({
   const [quickBeneficiaryName, setQuickBeneficiaryName] = React.useState<string>('');
   const [quickAccountNumber, setQuickAccountNumber] = React.useState<string>('');
   const [quickIfscCode, setQuickIfscCode] = React.useState<string>('');
+  const [quickBankName, setQuickBankName] = React.useState<string>('');
+  const [quickBankManuallyEdited, setQuickBankManuallyEdited] = React.useState<boolean>(false);
   const [isAddingVendor, setIsAddingVendor] = React.useState<boolean>(false);
 
   // Duplicate Warning State
@@ -192,16 +208,32 @@ export function PaymentFormSheet({
   }, [vendorsList, vendorId]);
 
   const quickIfscBankName = React.useMemo(() => {
+    const manual = quickBankName.trim();
+    if (manual) return manual;
     const cleaned = quickIfscCode.trim().toUpperCase();
     return cleaned.length >= 4 ? getBankNameFromIfsc(cleaned) : '';
-  }, [quickIfscCode]);
+  }, [quickIfscCode, quickBankName]);
 
   const resetQuickAddFields = React.useCallback(() => {
     setQuickPartyName('');
     setQuickBeneficiaryName('');
     setQuickAccountNumber('');
     setQuickIfscCode('');
+    setQuickBankName('');
+    setQuickBankManuallyEdited(false);
   }, []);
+
+  const handleModeChange = (nextMode: UnifiedPaymentMode) => {
+    setSelectedMode(nextMode);
+    if (nextMode === 'CHEQUE') {
+      setShowQuickAddVendor(false);
+      resetQuickAddFields();
+      setVendorId('');
+    } else if (nextMode === 'DIRECT_BILL') {
+      setShowQuickAddVendor(false);
+      resetQuickAddFields();
+    }
+  };
 
   // Initialize form whenever sheet opens (never reset mid-edit when vendorsList updates)
   React.useEffect(() => {
@@ -216,12 +248,34 @@ export function PaymentFormSheet({
     setDuplicateWarning(null);
 
     if (editPayment) {
+      const editDirect = Boolean(editPayment.is_direct_bill);
+      const editMode = editPayment.payment_mode || 'NEFT_RTGS';
+      const nextUnifiedMode: UnifiedPaymentMode = editDirect
+        ? 'DIRECT_BILL'
+        : editMode === 'CHEQUE'
+          ? 'CHEQUE'
+          : editMode === 'IMPS'
+            ? 'IMPS'
+            : 'NEFT_RTGS';
+
       setSheetDate(editPayment.sheet_date || todayIst);
       setDueDate(editPayment.due_date || editPayment.sheet_date || todayIst);
-      setVendorId(editPayment.vendor_id);
-      setPaymentMode(editPayment.payment_mode || 'NEFT_RTGS');
-      setChequeNumber(editPayment.cheque_number || '');
-      setChequeDate(editPayment.cheque_date || '');
+      setSelectedMode(nextUnifiedMode);
+      if (nextUnifiedMode === 'DIRECT_BILL') {
+        setPayeeName(editPayment.payee_name || '');
+        setVendorId('');
+      } else if (nextUnifiedMode === 'CHEQUE') {
+        setVendorId(editPayment.vendor_id || '');
+        setPayeeName(
+          editPayment.payee_name ||
+          editPayment.vendor?.party_name ||
+          editPayment.vendor?.name ||
+          ''
+        );
+      } else {
+        setVendorId(editPayment.vendor_id || '');
+        setPayeeName('');
+      }
       setInvoiceRef(editPayment.invoice_ref);
       setPurpose(editPayment.purpose || '');
       setAmount(String(editPayment.amount));
@@ -240,10 +294,9 @@ export function PaymentFormSheet({
       // Pre-fill from Recurring Reminder
       setSheetDate(todayIst);
       setDueDate(todayIst);
+      setSelectedMode('NEFT_RTGS');
+      setPayeeName('');
       setVendorId(initialFromReminder.vendor_id || (currentVendors[0]?.id ?? ''));
-      setPaymentMode('NEFT_RTGS');
-      setChequeNumber('');
-      setChequeDate('');
       setInvoiceRef('');
       setPurpose(initialFromReminder.title || '');
       setAmount(initialFromReminder.estimated_amount ? String(initialFromReminder.estimated_amount) : '');
@@ -257,10 +310,9 @@ export function PaymentFormSheet({
     } else {
       setSheetDate(todayIst);
       setDueDate(todayIst);
+      setSelectedMode('NEFT_RTGS');
+      setPayeeName('');
       setVendorId(currentVendors.length > 0 ? currentVendors[0].id : '');
-      setPaymentMode('NEFT_RTGS');
-      setChequeNumber('');
-      setChequeDate('');
       setInvoiceRef('');
       setPurpose('');
       setAmount('');
@@ -274,12 +326,17 @@ export function PaymentFormSheet({
     }
   }, [open, editPayment, initialFromReminder, resetQuickAddFields]);
 
-  // If vendors/banks load after open and selection is empty, pick first available without resetting other fields
+  // If vendors/banks load after open and bank-transfer selection is empty, pick first available
   React.useEffect(() => {
-    if (open && !vendorId && vendorsList.length > 0) {
+    if (
+      open &&
+      (selectedMode === 'NEFT_RTGS' || selectedMode === 'IMPS') &&
+      !vendorId &&
+      vendorsList.length > 0
+    ) {
       setVendorId(vendorsList[0].id);
     }
-  }, [open, vendorId, vendorsList]);
+  }, [open, selectedMode, vendorId, vendorsList]);
 
   React.useEffect(() => {
     if (open && !sourceBankId && banks.length > 0) {
@@ -287,18 +344,30 @@ export function PaymentFormSheet({
     }
   }, [open, sourceBankId, banks]);
 
-  // Live duplicate invoice detection with debounce
+  // Live duplicate invoice detection with debounce across vendor transfers, free-text Cheque, and Direct Bills
   React.useEffect(() => {
-    if (!vendorId || !invoiceRef.trim()) {
+    const isDirectBillMode = selectedMode === 'DIRECT_BILL';
+    const isFreeTextChequeMode = selectedMode === 'CHEQUE' && !vendorId;
+    const usesPayeeText = isDirectBillMode || isFreeTextChequeMode;
+
+    if (
+      !invoiceRef.trim() ||
+      (!usesPayeeText && !vendorId) ||
+      (usesPayeeText && !payeeName.trim())
+    ) {
       setDuplicateWarning(null);
       return;
     }
 
     const timer = setTimeout(async () => {
       const res = await checkDuplicateInvoice(
-        vendorId,
+        usesPayeeText ? null : vendorId,
         invoiceRef.trim(),
-        editPayment?.id
+        editPayment?.id,
+        {
+          isDirectBill: isDirectBillMode,
+          payeeName: payeeName.trim(),
+        }
       );
       if (res.success && res.data.isDuplicate) {
         setDuplicateWarning(res.data);
@@ -308,7 +377,7 @@ export function PaymentFormSheet({
     }, 350);
 
     return () => clearTimeout(timer);
-  }, [vendorId, invoiceRef, editPayment?.id]);
+  }, [selectedMode, vendorId, payeeName, invoiceRef, editPayment?.id]);
 
   // Live computed Net Payable
   const numAmount = parseFloat(amount) || 0;
@@ -316,7 +385,7 @@ export function PaymentFormSheet({
   const netPayable = Math.max(0, numAmount - numTds);
   const isTdsInvalid = numTds > numAmount && numAmount > 0;
 
-  // Inline Quick Add Vendor Handler (validates all 4 mandatory bank fields)
+  // Inline Quick Add Vendor Handler (validates all mandatory bank fields)
   const handleQuickAddVendor = async (e: React.FormEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -327,12 +396,13 @@ export function PaymentFormSheet({
       beneficiary_name: quickBeneficiaryName,
       account_number: cleanAccount,
       ifsc_code: quickIfscCode,
+      bank_name: quickBankName,
     });
 
     if (!validation.success) {
       toast.error(
         validation.error.issues[0]?.message ||
-          'Please complete all 4 mandatory vendor bank fields.'
+        'Please complete all mandatory vendor bank fields.'
       );
       return;
     }
@@ -349,6 +419,7 @@ export function PaymentFormSheet({
         beneficiary_name: validation.data.beneficiary_name,
         account_number: validation.data.account_number,
         ifsc_code: validation.data.ifsc_code,
+        bank_name: validation.data.bank_name || null,
       });
       if (!res.success) {
         toast.error(res.error);
@@ -365,7 +436,8 @@ export function PaymentFormSheet({
       resetQuickAddFields();
       setShowQuickAddVendor(false);
       onVendorCreated?.(newVendor);
-      const bankLabel = getBankNameFromIfsc(newVendor.ifsc_code);
+      const bankLabel =
+        (newVendor.bank_name || '').trim() || getBankNameFromIfsc(newVendor.ifsc_code);
       toast.success(
         `Vendor "${newVendor.party_name || newVendor.name}" (${bankLabel}) created and selected`
       );
@@ -428,8 +500,23 @@ export function PaymentFormSheet({
 
   // Save / Submit Form Handler
   const handleSave = async (targetStatus: 'DRAFT' | 'PENDING_VERIFICATION') => {
-    if (!vendorId) {
-      toast.error('Please select a vendor.');
+    const submitIsDirectBill = selectedMode === 'DIRECT_BILL';
+    const submitPaymentMode: PaymentMode =
+      selectedMode === 'DIRECT_BILL' ? 'NEFT_RTGS' : selectedMode;
+    const cleanTypedPayee = payeeName.trim();
+
+    if (submitIsDirectBill) {
+      if (cleanTypedPayee.length === 0) {
+        toast.error('Please enter the biller / payee name (e.g. KSEB, Airtel).');
+        return;
+      }
+    } else if (submitPaymentMode === 'CHEQUE') {
+      if (!vendorId && cleanTypedPayee.length === 0) {
+        toast.error('Please type the payee / vendor name for the cheque.');
+        return;
+      }
+    } else if (!vendorId) {
+      toast.error('Please select a registered vendor for bank transfer.');
       return;
     }
 
@@ -470,11 +557,21 @@ export function PaymentFormSheet({
       const payload = {
         sheet_date: sheetDate,
         due_date: dueDate,
-        vendor_id: vendorId,
+        is_direct_bill: submitIsDirectBill,
+        vendor_id: submitIsDirectBill
+          ? null
+          : submitPaymentMode === 'CHEQUE'
+            ? vendorId || null
+            : vendorId,
+        payee_name: submitIsDirectBill
+          ? cleanTypedPayee
+          : submitPaymentMode === 'CHEQUE' && !vendorId
+            ? cleanTypedPayee
+            : null,
         invoice_ref: cleanRef,
         purpose: purpose.trim(),
         payment_type: 'AGAINST_BILL' as const,
-        payment_mode: paymentMode,
+        payment_mode: submitPaymentMode,
         amount: numAmount,
         tds: numTds,
         source_bank_id: sourceBankId,
@@ -538,80 +635,387 @@ export function PaymentFormSheet({
 
         {/* SCROLLABLE FORM BODY */}
         <div className="flex-1 overflow-y-auto bg-slate-100/80 p-3.5 sm:p-5 space-y-3.5">
-          {/* CARD 1: DISBURSEMENT MODE & DATES */}
+          {/* CARD 1: UNIFIED PAYMENT MODE, ADAPTIVE PAYEE / VENDOR & DATES */}
           <div className="bg-white rounded-xl border border-slate-200/90 p-3.5 sm:p-4 shadow-sm space-y-3.5">
             <div>
               <label className="block text-xs font-semibold text-slate-800 tracking-tight mb-1.5">
-                Disbursement Mode
+                Payment Mode <span className="text-rose-600">*</span>
               </label>
-              <div className="grid grid-cols-3 rounded-lg bg-slate-100 p-1 border border-slate-300/80 gap-1">
+              <div className="grid grid-cols-2 sm:grid-cols-4 rounded-lg bg-slate-100 p-1 border border-slate-300/80 gap-1">
                 <button
                   type="button"
-                  onClick={() => setPaymentMode('NEFT_RTGS')}
-                  className={`min-h-[36px] py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${paymentMode === 'NEFT_RTGS'
-                    ? 'bg-slate-900 text-white shadow-sm'
-                    : 'text-slate-700 hover:text-slate-950'
+                  onClick={() => handleModeChange('NEFT_RTGS')}
+                  className={`min-h-[40px] px-2 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer flex flex-col items-center justify-center leading-tight ${selectedMode === 'NEFT_RTGS'
+                      ? 'bg-slate-900 text-white shadow-sm'
+                      : 'text-slate-700 hover:text-slate-950'
                     }`}
                 >
-                  NEFT / RTGS
+                  <span>NEFT / RTGS</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPaymentMode('IMPS')}
-                  className={`min-h-[36px] py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${paymentMode === 'IMPS'
-                    ? 'bg-slate-900 text-white shadow-sm'
-                    : 'text-slate-700 hover:text-slate-950'
+                  onClick={() => handleModeChange('IMPS')}
+                  className={`min-h-[40px] px-2 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer flex flex-col items-center justify-center leading-tight ${selectedMode === 'IMPS'
+                      ? 'bg-slate-900 text-white shadow-sm'
+                      : 'text-slate-700 hover:text-slate-950'
                     }`}
                 >
-                  IMPS
+                  <span>IMPS</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPaymentMode('CHEQUE')}
-                  className={`min-h-[36px] py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${paymentMode === 'CHEQUE'
-                    ? 'bg-slate-900 text-white shadow-sm'
-                    : 'text-slate-700 hover:text-slate-950'
+                  onClick={() => handleModeChange('CHEQUE')}
+                  className={`min-h-[40px] px-2 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer flex flex-col items-center justify-center leading-tight ${selectedMode === 'CHEQUE'
+                      ? 'bg-slate-900 text-white shadow-sm'
+                      : 'text-slate-700 hover:text-slate-950'
                     }`}
                 >
-                  Cheque
+                  <span>Cheque</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleModeChange('DIRECT_BILL')}
+                  className={`min-h-[40px] px-2 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer flex flex-col items-center justify-center leading-tight ${selectedMode === 'DIRECT_BILL'
+                      ? 'bg-sky-600 text-white shadow-sm'
+                      : 'text-slate-700 hover:text-slate-950'
+                    }`}
+                >
+                  <span>Direct Bill</span>
+                  <span
+                    className={`text-[9.5px] font-medium mt-0.5 ${selectedMode === 'DIRECT_BILL' ? 'text-sky-100' : 'text-slate-500'
+                      }`}
+                  >
+                    KSEB, Airtel, Bills
+                  </span>
                 </button>
               </div>
-              {paymentMode === 'IMPS' && (
+              {selectedMode === 'IMPS' && (
                 <p className="mt-1.5 text-[11px] font-medium text-emerald-700">
                   Instant 24×7 transfer
                 </p>
               )}
             </div>
 
-            {paymentMode === 'CHEQUE' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-lg bg-amber-50/70 border border-amber-300/80 animate-in fade-in-50">
+            {/* ADAPTIVE PAYEE / VENDOR SECTION RIGHT BELOW PAYMENT MODE */}
+            {selectedMode === 'DIRECT_BILL' ? (
+              <div className="space-y-2.5 animate-in fade-in-50">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-800 tracking-tight mb-1">
-                    Cheque Number
+                  <label
+                    htmlFor="payment-payee-name"
+                    className="block text-xs font-semibold text-slate-800 tracking-tight mb-1"
+                  >
+                    Biller / Payee Name <span className="text-rose-600">*</span>
                   </label>
                   <input
+                    id="payment-payee-name"
                     type="text"
-                    placeholder="e.g. 004821"
-                    value={chequeNumber}
-                    onChange={(e) => setChequeNumber(e.target.value)}
-                    className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-950 font-mono font-medium placeholder:text-slate-500 shadow-sm tabular-nums hover:border-slate-400 outline-none focus:border-[#7F1D1D] focus:ring-2 focus:ring-[#7F1D1D]/15 transition-colors"
+                    required
+                    placeholder="e.g. KSEB, Airtel, BSNL, JioFiber"
+                    value={payeeName}
+                    onChange={(e) => setPayeeName(e.target.value)}
+                    className="w-full min-h-[44px] sm:min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-950 font-medium placeholder:text-slate-500 shadow-sm hover:border-slate-400 outline-none focus:border-[#7F1D1D] focus:ring-2 focus:ring-[#7F1D1D]/15 transition-colors"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-800 tracking-tight mb-1">
-                    Cheque Date
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mr-0.5">
+                    Quick Pick:
+                  </span>
+                  {DIRECT_BILL_CHIPS.map((chip) => {
+                    const isActiveChip =
+                      payeeName.trim().toLowerCase() === chip.toLowerCase();
+                    return (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => setPayeeName(chip)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${isActiveChip
+                            ? 'bg-sky-100 text-sky-900 border-sky-300 dark:bg-sky-500/20 dark:text-sky-200 dark:border-sky-500/40'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                          }`}
+                      >
+                        {chip}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="p-2.5 rounded-lg bg-sky-50 border border-sky-200 text-[11px] text-sky-900 dark:bg-sky-500/15 dark:border-sky-500/30 dark:text-sky-200">
+                  No vendor bank A/C needed — excluded from Axis Bulk Excel automatically. Pay via NetBanking / UPI / BillDesk and Mark Paid.
+                </div>
+              </div>
+            ) : selectedMode === 'CHEQUE' ? (
+              <div className="space-y-1.5 animate-in fade-in-50">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="payment-cheque-payee"
+                    className="block text-xs font-semibold text-slate-800 tracking-tight"
+                  >
+                    Payee / Vendor Name <span className="text-rose-600">*</span>
                   </label>
-                  <DatePicker
-                    value={chequeDate}
-                    onChange={setChequeDate}
-                    placeholder="Select cheque date"
-                    allowClear
-                  />
+                  {vendorId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVendorId('');
+                        setPayeeName('');
+                      }}
+                      className="text-[11px] font-semibold text-[#7F1D1D] hover:underline cursor-pointer"
+                    >
+                      Type custom name
+                    </button>
+                  )}
                 </div>
+                <input
+                  id="payment-cheque-payee"
+                  type="text"
+                  list="cheque-payee-suggestions"
+                  required
+                  placeholder="Type cheque payee name (not saved to Vendors)"
+                  value={payeeName}
+                  onChange={(e) => {
+                    setPayeeName(e.target.value);
+                    if (vendorId) setVendorId('');
+                  }}
+                  className="w-full min-h-[44px] sm:min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-950 font-medium placeholder:text-slate-500 shadow-sm hover:border-slate-400 outline-none focus:border-[#7F1D1D] focus:ring-2 focus:ring-[#7F1D1D]/15 transition-colors"
+                />
+                <datalist id="cheque-payee-suggestions">
+                  {vendorsList.map((v) => (
+                    <option key={v.id} value={v.party_name || v.name || ''} />
+                  ))}
+                </datalist>
+                <p className="text-[11px] text-slate-500">
+                  Saved directly on this cheque entry — will not be added to Vendor Master.
+                </p>
+              </div>
+            ) : (
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label
+                    htmlFor="payment-vendor"
+                    className="text-xs font-semibold text-slate-800 tracking-tight"
+                  >
+                    Registered Vendor <span className="text-rose-600">*</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (showQuickAddVendor) {
+                        setShowQuickAddVendor(false);
+                        resetQuickAddFields();
+                      } else {
+                        setShowQuickAddVendor(true);
+                      }
+                    }}
+                    className="text-[11px] font-semibold text-[#7F1D1D] hover:underline cursor-pointer"
+                  >
+                    {showQuickAddVendor ? 'Close Quick Add' : '+ Add New Vendor'}
+                  </button>
+                </div>
+
+                <SearchableVendorPicker
+                  id="payment-vendor"
+                  vendors={vendorsList}
+                  selectedVendorId={vendorId}
+                  onSelectVendor={setVendorId}
+                  placeholder="Search registered vendor by party name, beneficiary, or IFSC..."
+                />
+
+                {/* READ-ONLY BENEFICIARY VERIFICATION STRIP */}
+                {selectedVendor && (
+                  <div className="mt-2 p-2.5 rounded-lg bg-slate-50 border border-slate-300/80 text-[11px] text-slate-800 flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5 font-semibold text-slate-900">
+                      <CreditCard className="w-3.5 h-3.5 text-slate-600" />
+                      <span>Beneficiary: {selectedVendor.beneficiary_name || selectedVendor.party_name || selectedVendor.name}</span>
+                    </div>
+                    <div className="flex items-center gap-2 font-mono text-slate-700 font-medium text-[10px]">
+                      <span>A/C: {selectedVendor.account_number || 'NA'}</span>
+                      <span>•</span>
+                      <span>IFSC: {selectedVendor.ifsc_code || 'NA'}</span>
+                    </div>
+                  </div>
+                )}
+
+                {/* INLINE QUICK ADD VENDOR BOX (ALL MANDATORY BANK FIELDS) */}
+                {showQuickAddVendor && (
+                  <form
+                    onSubmit={handleQuickAddVendor}
+                    className="mt-2.5 p-3.5 rounded-xl bg-slate-50 border border-slate-300 space-y-3 animate-in fade-in-50"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-900 inline-flex items-center gap-1.5">
+                        <UserPlus className="w-3.5 h-3.5 text-[#7F1D1D]" />
+                        <span>Quick Add Vendor &amp; Bank Details</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowQuickAddVendor(false);
+                          resetQuickAddFields();
+                        }}
+                        className="text-[11px] font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="qa-party-name"
+                        className="block text-[11px] font-semibold text-slate-800 mb-1"
+                      >
+                        Party Name <span className="text-rose-600">*</span>
+                      </label>
+                      <input
+                        id="qa-party-name"
+                        type="text"
+                        autoFocus
+                        required
+                        disabled={isAddingVendor}
+                        placeholder="e.g. Shree Laxmi Timber Traders"
+                        value={quickPartyName}
+                        onChange={(e) => setQuickPartyName(e.target.value)}
+                        className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-950 font-medium placeholder:text-slate-500 shadow-sm hover:border-slate-400 outline-none focus:border-[#7F1D1D] focus:ring-2 focus:ring-[#7F1D1D]/15"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label
+                          htmlFor="qa-beneficiary-name"
+                          className="text-[11px] font-semibold text-slate-800"
+                        >
+                          Beneficiary Name (as per Bank) <span className="text-rose-600">*</span>
+                        </label>
+                        <button
+                          type="button"
+                          disabled={!quickPartyName.trim() || isAddingVendor}
+                          onClick={() => setQuickBeneficiaryName(quickPartyName.trim())}
+                          className="text-[11px] font-semibold text-[#7F1D1D] hover:underline cursor-pointer disabled:opacity-40"
+                        >
+                          Same as Party Name
+                        </button>
+                      </div>
+                      <input
+                        id="qa-beneficiary-name"
+                        type="text"
+                        required
+                        disabled={isAddingVendor}
+                        placeholder="Exact bank account holder name"
+                        value={quickBeneficiaryName}
+                        onChange={(e) => setQuickBeneficiaryName(e.target.value)}
+                        className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-950 font-medium placeholder:text-slate-500 shadow-sm hover:border-slate-400 outline-none focus:border-[#7F1D1D] focus:ring-2 focus:ring-[#7F1D1D]/15"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="qa-account-number"
+                        className="block text-[11px] font-semibold text-slate-800 mb-1"
+                      >
+                        Account Number <span className="text-rose-600">*</span>
+                      </label>
+                      <input
+                        id="qa-account-number"
+                        type="text"
+                        required
+                        disabled={isAddingVendor}
+                        placeholder="e.g. 918020012345678"
+                        value={quickAccountNumber}
+                        onChange={(e) =>
+                          setQuickAccountNumber(e.target.value.replace(/[^a-zA-Z0-9]/g, ''))
+                        }
+                        className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-950 font-mono font-medium tabular-nums placeholder:text-slate-500 shadow-sm hover:border-slate-400 outline-none focus:border-[#7F1D1D] focus:ring-2 focus:ring-[#7F1D1D]/15"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label
+                          htmlFor="qa-ifsc-code"
+                          className="block text-[11px] font-semibold text-slate-800 mb-1"
+                        >
+                          IFSC Code <span className="text-rose-600">*</span>
+                        </label>
+                        <input
+                          id="qa-ifsc-code"
+                          type="text"
+                          required
+                          maxLength={11}
+                          disabled={isAddingVendor}
+                          placeholder="e.g. UTIB0001462"
+                          value={quickIfscCode}
+                          onChange={(e) => {
+                            const nextIfsc = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+                            setQuickIfscCode(nextIfsc);
+                            if (!quickBankManuallyEdited) {
+                              setQuickBankName(resolveBankNameFromIfsc(nextIfsc));
+                            }
+                          }}
+                          className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-950 font-mono font-bold uppercase placeholder:text-slate-500 shadow-sm hover:border-slate-400 outline-none focus:border-[#7F1D1D] focus:ring-2 focus:ring-[#7F1D1D]/15"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="qa-bank-name"
+                          className="block text-[11px] font-semibold text-slate-800 mb-1"
+                        >
+                          Payable Bank
+                        </label>
+                        <input
+                          id="qa-bank-name"
+                          type="text"
+                          disabled={isAddingVendor}
+                          placeholder="Auto-fills from IFSC"
+                          value={quickBankName}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setQuickBankName(val);
+                            setQuickBankManuallyEdited(val.trim().length > 0);
+                          }}
+                          className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-950 font-medium placeholder:text-slate-500 shadow-sm hover:border-slate-400 outline-none focus:border-[#7F1D1D] focus:ring-2 focus:ring-[#7F1D1D]/15"
+                        />
+                      </div>
+                    </div>
+                    {quickIfscBankName && (
+                      <p className="text-[11px] font-medium text-emerald-700 flex items-center gap-1">
+                        <Landmark className="w-3 h-3 shrink-0" />
+                        <span>{quickIfscBankName}</span>
+                      </p>
+                    )}
+
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={isAddingVendor}
+                        onClick={() => {
+                          setShowQuickAddVendor(false);
+                          resetQuickAddFields();
+                        }}
+                        className="h-9 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={isAddingVendor}
+                        className="h-9 px-3.5 rounded-lg bg-[#7F1D1D] text-white text-xs font-semibold shrink-0 hover:bg-[#691717] transition-colors disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
+                      >
+                        {isAddingVendor ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <UserPlus className="w-3.5 h-3.5" />
+                        )}
+                        <span>Save Vendor &amp; Select</span>
+                      </button>
+                    </div>
+                  </form>
+                )}
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-0.5">
               <div>
                 <label
                   htmlFor="sheet-date"
@@ -645,228 +1049,25 @@ export function PaymentFormSheet({
             </div>
           </div>
 
-          {/* CARD 2: VENDOR, INVOICE REF & PURPOSE */}
+          {/* CARD 2: INVOICE REF & PURPOSE */}
           <div className="bg-white rounded-xl border border-slate-200/90 p-3.5 sm:p-4 shadow-sm space-y-3.5">
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label
-                  htmlFor="payment-vendor"
-                  className="text-xs font-semibold text-slate-800 tracking-tight"
-                >
-                  Vendor / Party Name <span className="text-rose-600">*</span>
-                </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (showQuickAddVendor) {
-                      setShowQuickAddVendor(false);
-                      resetQuickAddFields();
-                    } else {
-                      setShowQuickAddVendor(true);
-                    }
-                  }}
-                  className="text-[11px] font-semibold text-[#7F1D1D] hover:underline cursor-pointer"
-                >
-                  {showQuickAddVendor ? 'Close Quick Add' : '+ Quick Add Vendor'}
-                </button>
-              </div>
-
-              <div className="relative">
-                <select
-                  id="payment-vendor"
-                  value={vendorId}
-                  onChange={(e) => setVendorId(e.target.value)}
-                  className="w-full min-h-[44px] sm:min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-950 font-medium shadow-sm hover:border-slate-400 outline-none focus:border-[#7F1D1D] focus:ring-2 focus:ring-[#7F1D1D]/15 transition-colors"
-                >
-                  {vendorsList.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.party_name || v.name} {v.ifsc_code ? `(${v.ifsc_code})` : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* READ-ONLY BENEFICIARY VERIFICATION STRIP */}
-              {selectedVendor && (
-                <div className="mt-2 p-2.5 rounded-lg bg-slate-50 border border-slate-300/80 text-[11px] text-slate-800 flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-1.5 font-semibold text-slate-900">
-                    <CreditCard className="w-3.5 h-3.5 text-slate-600" />
-                    <span>Beneficiary: {selectedVendor.beneficiary_name || selectedVendor.party_name || selectedVendor.name}</span>
-                  </div>
-                  <div className="flex items-center gap-2 font-mono text-slate-700 font-medium text-[10px]">
-                    <span>A/C: {selectedVendor.account_number || 'NA'}</span>
-                    <span>•</span>
-                    <span>IFSC: {selectedVendor.ifsc_code || 'NA'}</span>
-                  </div>
-                </div>
-              )}
-
-              {/* INLINE QUICK ADD VENDOR BOX (ALL 4 MANDATORY BANK FIELDS) */}
-              {showQuickAddVendor && (
-                <form
-                  onSubmit={handleQuickAddVendor}
-                  className="mt-2.5 p-3.5 rounded-xl bg-slate-50 border border-slate-300 space-y-3 animate-in fade-in-50"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-slate-900 inline-flex items-center gap-1.5">
-                      <UserPlus className="w-3.5 h-3.5 text-[#7F1D1D]" />
-                      <span>Quick Add Vendor &amp; Bank Details</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowQuickAddVendor(false);
-                        resetQuickAddFields();
-                      }}
-                      className="text-[11px] font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="qa-party-name"
-                      className="block text-[11px] font-semibold text-slate-800 mb-1"
-                    >
-                      Party Name <span className="text-rose-600">*</span>
-                    </label>
-                    <input
-                      id="qa-party-name"
-                      type="text"
-                      autoFocus
-                      required
-                      disabled={isAddingVendor}
-                      placeholder="e.g. Shree Laxmi Timber Traders"
-                      value={quickPartyName}
-                      onChange={(e) => setQuickPartyName(e.target.value)}
-                      className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-950 font-medium placeholder:text-slate-500 shadow-sm hover:border-slate-400 outline-none focus:border-[#7F1D1D] focus:ring-2 focus:ring-[#7F1D1D]/15"
-                    />
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-1">
-                      <label
-                        htmlFor="qa-beneficiary-name"
-                        className="text-[11px] font-semibold text-slate-800"
-                      >
-                        Beneficiary Name (as per Bank) <span className="text-rose-600">*</span>
-                      </label>
-                      <button
-                        type="button"
-                        disabled={!quickPartyName.trim() || isAddingVendor}
-                        onClick={() => setQuickBeneficiaryName(quickPartyName.trim())}
-                        className="text-[11px] font-semibold text-[#7F1D1D] hover:underline cursor-pointer disabled:opacity-40"
-                      >
-                        Same as Party Name
-                      </button>
-                    </div>
-                    <input
-                      id="qa-beneficiary-name"
-                      type="text"
-                      required
-                      disabled={isAddingVendor}
-                      placeholder="Exact bank account holder name"
-                      value={quickBeneficiaryName}
-                      onChange={(e) => setQuickBeneficiaryName(e.target.value)}
-                      className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-950 font-medium placeholder:text-slate-500 shadow-sm hover:border-slate-400 outline-none focus:border-[#7F1D1D] focus:ring-2 focus:ring-[#7F1D1D]/15"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <div>
-                      <label
-                        htmlFor="qa-account-number"
-                        className="block text-[11px] font-semibold text-slate-800 mb-1"
-                      >
-                        Account Number <span className="text-rose-600">*</span>
-                      </label>
-                      <input
-                        id="qa-account-number"
-                        type="text"
-                        required
-                        disabled={isAddingVendor}
-                        placeholder="e.g. 918020012345678"
-                        value={quickAccountNumber}
-                        onChange={(e) =>
-                          setQuickAccountNumber(e.target.value.replace(/[^a-zA-Z0-9]/g, ''))
-                        }
-                        className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-950 font-mono font-medium tabular-nums placeholder:text-slate-500 shadow-sm hover:border-slate-400 outline-none focus:border-[#7F1D1D] focus:ring-2 focus:ring-[#7F1D1D]/15"
-                      />
-                    </div>
-
-                    <div>
-                      <label
-                        htmlFor="qa-ifsc-code"
-                        className="block text-[11px] font-semibold text-slate-800 mb-1"
-                      >
-                        IFSC Code <span className="text-rose-600">*</span>
-                      </label>
-                      <input
-                        id="qa-ifsc-code"
-                        type="text"
-                        required
-                        maxLength={11}
-                        disabled={isAddingVendor}
-                        placeholder="e.g. UTIB0001462"
-                        value={quickIfscCode}
-                        onChange={(e) =>
-                          setQuickIfscCode(
-                            e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '')
-                          )
-                        }
-                        className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-950 font-mono font-bold uppercase placeholder:text-slate-500 shadow-sm hover:border-slate-400 outline-none focus:border-[#7F1D1D] focus:ring-2 focus:ring-[#7F1D1D]/15"
-                      />
-                      {quickIfscBankName && (
-                        <p className="text-[11px] font-medium text-emerald-700 mt-1 flex items-center gap-1">
-                          <Landmark className="w-3 h-3 shrink-0" />
-                          <span>{quickIfscBankName}</span>
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-end gap-2 pt-1">
-                    <button
-                      type="button"
-                      disabled={isAddingVendor}
-                      onClick={() => {
-                        setShowQuickAddVendor(false);
-                        resetQuickAddFields();
-                      }}
-                      className="h-9 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer disabled:opacity-50"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={isAddingVendor}
-                      className="h-9 px-3.5 rounded-lg bg-[#7F1D1D] text-white text-xs font-semibold shrink-0 hover:bg-[#691717] transition-colors disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
-                    >
-                      {isAddingVendor ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <UserPlus className="w-3.5 h-3.5" />
-                      )}
-                      <span>Save Vendor &amp; Select</span>
-                    </button>
-                  </div>
-                </form>
-              )}
-            </div>
-
             {/* INVOICE / REF NO + LIVE DUPLICATE WARNING */}
             <div>
               <label
                 htmlFor="payment-ref"
                 className="block text-xs font-semibold text-slate-800 tracking-tight mb-1"
               >
-                Invoice / Reference ID <span className="text-slate-500 font-normal">(Optional)</span>
+                {selectedMode === 'DIRECT_BILL' ? 'Bill / Consumer / Ref No' : 'Invoice / Reference ID'}{' '}
+                <span className="text-slate-500 font-normal">(Optional)</span>
               </label>
               <input
                 id="payment-ref"
                 type="text"
-                placeholder="e.g., 0282, INV-8841 (leave blank for NA)"
+                placeholder={
+                  selectedMode === 'DIRECT_BILL'
+                    ? 'e.g., Consumer No / Bill No (leave blank for NA)'
+                    : 'e.g., 0282, INV-8841 (leave blank for NA)'
+                }
                 value={invoiceRef}
                 onChange={(e) => setInvoiceRef(e.target.value)}
                 className="w-full min-h-[44px] sm:min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-950 font-medium placeholder:text-slate-500 shadow-sm tabular-nums hover:border-slate-400 outline-none focus:border-[#7F1D1D] focus:ring-2 focus:ring-[#7F1D1D]/15 transition-colors"
@@ -879,7 +1080,11 @@ export function PaymentFormSheet({
                 <div className="mt-2 p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-xs text-amber-900 flex items-start gap-2 animate-in fade-in-50">
                   <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <span>
-                    <strong>Duplicate invoice detected:</strong> {selectedVendor?.party_name || 'This vendor'} already has an active entry with Invoice / Ref No &ldquo;{duplicateWarning.existingPayment?.invoice_ref}&rdquo; dated {duplicateWarning.existingPayment?.sheet_date} ({duplicateWarning.existingPayment?.status}).
+                    <strong>Duplicate invoice detected:</strong>{' '}
+                    {selectedMode === 'DIRECT_BILL' || (selectedMode === 'CHEQUE' && !vendorId)
+                      ? payeeName || 'This payee'
+                      : selectedVendor?.party_name || 'This vendor'}{' '}
+                    already has an active entry with Invoice / Ref No &ldquo;{duplicateWarning.existingPayment?.invoice_ref}&rdquo; dated {duplicateWarning.existingPayment?.sheet_date} ({duplicateWarning.existingPayment?.status}).
                   </span>
                 </div>
               )}

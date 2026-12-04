@@ -24,7 +24,7 @@ import {
 import { toast } from 'sonner';
 import { markReceiptSent } from '@/actions/payments';
 import { getBankNameFromIfsc } from '@/lib/bank-names';
-import { formatDDMMYYYY, formatINRPlain } from '@/lib/format';
+import { formatDDMMYYYY, formatINRPlain, getPaymentPayeeDisplay } from '@/lib/format';
 import type { Company, PaymentItem } from '@/types/database';
 
 interface PaymentAcknowledgementModalProps {
@@ -107,6 +107,21 @@ function sanitizeFilenamePart(val: string): string {
   return (val || 'Advice').replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 32);
 }
 
+function formatStarMaskedAccount(
+  fullAccount?: string | null,
+  maskedAccount?: string | null
+): string {
+  const rawFull = (fullAccount || '').replace(/[\s-]+/g, '').trim();
+  const rawMasked = (maskedAccount || '').replace(/[\s-]+/g, '').trim();
+  const source = rawFull || rawMasked;
+  if (!source) return '—';
+
+  const trailingDigitsMatch = source.match(/([A-Za-z0-9]{1,4})$/);
+  const lastFour = trailingDigitsMatch ? trailingDigitsMatch[1] : source.slice(-4);
+  const starCount = Math.max(8, Math.min(12, source.length - lastFour.length));
+  return `${'*'.repeat(starCount)}${lastFour}`;
+}
+
 type BrandKey = 'INDFURN' | 'VINMORE';
 
 interface SlipViewData {
@@ -116,6 +131,9 @@ interface SlipViewData {
   companyEmail: string;
   companyPhone: string;
   isCheque: boolean;
+  isDirectBill: boolean;
+  payeeTypeLabel: string;
+  showPayeeBankRows: boolean;
   referenceId: string;
   settlementRef: string;
   chequeDateFormatted: string;
@@ -314,7 +332,7 @@ function AdviceSlipDocument({
             <div className="grid grid-cols-[172px_14px_1fr] items-baseline">
               <span>Payee Type</span>
               <span>:</span>
-              <span>Registered Payee</span>
+              <span>{data.payeeTypeLabel}</span>
             </div>
 
             <div className="grid grid-cols-[172px_14px_1fr] items-baseline">
@@ -323,17 +341,21 @@ function AdviceSlipDocument({
               <span className="font-bold uppercase break-words">{data.beneficiaryName}</span>
             </div>
 
-            <div className="grid grid-cols-[172px_14px_1fr] items-baseline">
-              <span>Payee Bank</span>
-              <span>:</span>
-              <span>{data.payeeBankName}</span>
-            </div>
+            {data.showPayeeBankRows && (
+              <>
+                <div className="grid grid-cols-[172px_14px_1fr] items-baseline">
+                  <span>Payee Bank</span>
+                  <span>:</span>
+                  <span>{data.payeeBankName}</span>
+                </div>
 
-            <div className="grid grid-cols-[172px_14px_1fr] items-baseline">
-              <span>Payee Account Number</span>
-              <span>:</span>
-              <span className="tabular-nums">{data.payeeAccountNo}</span>
-            </div>
+                <div className="grid grid-cols-[172px_14px_1fr] items-baseline">
+                  <span>Payee Account Number</span>
+                  <span>:</span>
+                  <span className="tabular-nums">{data.payeeAccountNo}</span>
+                </div>
+              </>
+            )}
           </div>
 
           {/* Closing Block */}
@@ -479,36 +501,48 @@ export function PaymentAcknowledgementModal({
   const companyEmail = (activeCompany?.contact_email ?? payment.company?.contact_email ?? '').trim();
   const companyPhone = (activeCompany?.contact_phone ?? payment.company?.contact_phone ?? '').trim();
 
-  const isCheque = payment.payment_mode === 'CHEQUE';
+  const payee = getPaymentPayeeDisplay(payment);
+  const isCheque = payment.payment_mode === 'CHEQUE' && !payee.isDirectBill;
+  const isFreeTextCheque = isCheque && !payment.vendor_id;
+  const showPayeeBankRows = !payee.isDirectBill && Boolean(payment.vendor_id);
+  const payeeTypeLabel = payee.isDirectBill
+    ? 'Utility / Direct Bill'
+    : isFreeTextCheque
+      ? 'Cheque Payee'
+      : 'Registered Payee';
+
   const netPayable = Number(payment.net_payable || 0);
-  const modeOfTransfer = isCheque
-    ? 'Cheque'
-    : payment.payment_mode === 'IMPS'
-      ? 'IMPS'
-      : netPayable >= 200000
-        ? 'RTGS'
-        : 'NEFT';
+  const modeOfTransfer = payee.isDirectBill
+    ? 'Direct Bill / Online'
+    : isCheque
+      ? 'Cheque'
+      : payment.payment_mode === 'IMPS'
+        ? 'IMPS'
+        : netPayable >= 200000
+          ? 'RTGS'
+          : 'NEFT';
 
   const sourceBankName = formatConciseBankName(
     payment.source_bank?.bank_name || payment.source_bank?.full_name,
     payment.source_bank?.short_code || payment.source_bank?.short_name
   );
-  const sourceAccountMasked =
-    payment.source_bank?.account_number_masked ||
-    payment.source_bank?.account_mask ||
-    '—';
+  const sourceAccountMasked = formatStarMaskedAccount(
+    payment.source_bank?.full_debit_account_number,
+    payment.source_bank?.account_number_masked || payment.source_bank?.account_mask
+  );
 
   const transactionDateFormatted = formatISTDate(
     payment.paid_at || payment.sheet_date
   );
 
-  const partyName =
-    payment.vendor?.party_name || payment.vendor?.name || 'Supplier';
-  const beneficiaryName =
-    payment.vendor?.beneficiary_name || partyName;
-  const payeeBankName = getBankNameFromIfsc(payment.vendor?.ifsc_code);
-  const payeeAccountNo =
-    payment.vendor?.account_number || payment.vendor?.bank_account_no || '—';
+  const beneficiaryName = payee.beneficiaryName;
+  const payeeBankName = !showPayeeBankRows
+    ? '—'
+    : (payment.vendor?.bank_name || '').trim() ||
+      getBankNameFromIfsc(payment.vendor?.ifsc_code);
+  const payeeAccountNo = !showPayeeBankRows
+    ? '—'
+    : payment.vendor?.account_number || payment.vendor?.bank_account_no || '—';
 
   const rawInvoiceRef = (payment.invoice_ref || '').trim();
   const isPlaceholderInvoice =
@@ -536,6 +570,9 @@ export function PaymentAcknowledgementModal({
     companyEmail,
     companyPhone,
     isCheque,
+    isDirectBill: payee.isDirectBill,
+    payeeTypeLabel,
+    showPayeeBankRows,
     referenceId,
     settlementRef,
     chequeDateFormatted: formatDDMMYYYY(payment.cheque_date),

@@ -34,7 +34,7 @@ import {
   vendorAccountRequestSchema,
   type VendorAccountRequestInput,
 } from '@/lib/validators';
-import { getBankNameFromIfsc } from '@/lib/bank-names';
+import { getBankNameFromIfsc, resolveBankNameFromIfsc } from '@/lib/bank-names';
 import { formatActionTimestamp } from '@/lib/format';
 import type {
   UserRole,
@@ -83,6 +83,7 @@ export function VendorAccountRequestModal({
 }: VendorAccountRequestModalProps) {
   const router = useRouter();
   const [isPending, startTransition] = React.useTransition();
+  const [bankManuallyEdited, setBankManuallyEdited] = React.useState(false);
 
   const isEditMode = Boolean(editingRequest);
   const isVerifier = userRole === 'VERIFIER';
@@ -94,6 +95,7 @@ export function VendorAccountRequestModal({
       beneficiary_name: '',
       account_number: '',
       ifsc_code: '',
+      bank_name: '',
       whatsapp_number: '',
       remarks: '',
     },
@@ -102,20 +104,26 @@ export function VendorAccountRequestModal({
   React.useEffect(() => {
     if (open) {
       if (editingRequest) {
+        const autoBank = resolveBankNameFromIfsc(editingRequest.ifsc_code);
+        const existingBank = (editingRequest.bank_name || '').trim();
+        setBankManuallyEdited(Boolean(existingBank && existingBank !== autoBank));
         form.reset({
           party_name: editingRequest.party_name || '',
           beneficiary_name: editingRequest.beneficiary_name || '',
           account_number: editingRequest.account_number || '',
           ifsc_code: (editingRequest.ifsc_code || '').toUpperCase(),
+          bank_name: existingBank || autoBank,
           whatsapp_number: editingRequest.whatsapp_number || '',
           remarks: editingRequest.remarks || '',
         });
       } else {
+        setBankManuallyEdited(false);
         form.reset({
           party_name: '',
           beneficiary_name: '',
           account_number: '',
           ifsc_code: '',
+          bank_name: '',
           whatsapp_number: '',
           remarks: '',
         });
@@ -124,8 +132,10 @@ export function VendorAccountRequestModal({
   }, [open, editingRequest, form]);
 
   const watchedIfsc = form.watch('ifsc_code') || '';
+  const watchedBankName = form.watch('bank_name') || '';
   const detectedBankName =
-    watchedIfsc.trim().length >= 4 ? getBankNameFromIfsc(watchedIfsc) : '—';
+    watchedBankName.trim() ||
+    (watchedIfsc.trim().length >= 4 ? getBankNameFromIfsc(watchedIfsc) : '—');
 
   const handleSubmit = (values: VendorAccountRequestInput) => {
     startTransition(async () => {
@@ -229,26 +239,26 @@ export function VendorAccountRequestModal({
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <Label htmlFor="vr-acc" className="block text-xs font-semibold text-slate-700 mb-1">
-                Account Number <span className="text-rose-600">*</span>
-              </Label>
-              <Input
-                id="vr-acc"
-                type="text"
-                {...form.register('account_number')}
-                placeholder="e.g. 918020012345678"
-                disabled={isPending}
-                className="w-full min-h-[42px] font-mono tabular-nums"
-              />
-              {form.formState.errors.account_number && (
-                <p className="text-[11px] text-rose-600 mt-1">
-                  {form.formState.errors.account_number.message}
-                </p>
-              )}
-            </div>
+          <div>
+            <Label htmlFor="vr-acc" className="block text-xs font-semibold text-slate-700 mb-1">
+              Account Number <span className="text-rose-600">*</span>
+            </Label>
+            <Input
+              id="vr-acc"
+              type="text"
+              {...form.register('account_number')}
+              placeholder="e.g. 918020012345678"
+              disabled={isPending}
+              className="w-full min-h-[42px] font-mono tabular-nums"
+            />
+            {form.formState.errors.account_number && (
+              <p className="text-[11px] text-rose-600 mt-1">
+                {form.formState.errors.account_number.message}
+              </p>
+            )}
+          </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <Label htmlFor="vr-ifsc" className="block text-xs font-semibold text-slate-700 mb-1">
                 IFSC Code (11-chars) <span className="text-rose-600">*</span>
@@ -258,25 +268,48 @@ export function VendorAccountRequestModal({
                 type="text"
                 maxLength={11}
                 {...form.register('ifsc_code')}
-                onChange={(e) =>
-                  form.setValue('ifsc_code', e.target.value.toUpperCase(), {
+                onChange={(e) => {
+                  const nextIfsc = e.target.value.toUpperCase();
+                  form.setValue('ifsc_code', nextIfsc, {
                     shouldValidate: form.formState.isSubmitted,
-                  })
-                }
+                  });
+                  if (!bankManuallyEdited) {
+                    form.setValue('bank_name', resolveBankNameFromIfsc(nextIfsc));
+                  }
+                }}
                 placeholder="e.g. UTIB0001462"
                 disabled={isPending}
                 className="w-full min-h-[42px] uppercase font-mono font-bold"
+              />
+              {form.formState.errors.ifsc_code && (
+                <p className="text-[11px] text-rose-600 mt-1">
+                  {form.formState.errors.ifsc_code.message}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <Label htmlFor="vr-bank" className="block text-xs font-semibold text-slate-700 mb-1">
+                Payable Bank
+              </Label>
+              <Input
+                id="vr-bank"
+                type="text"
+                {...form.register('bank_name')}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  form.setValue('bank_name', val);
+                  setBankManuallyEdited(val.trim().length > 0);
+                }}
+                placeholder="Auto-fills from IFSC (or type bank)"
+                disabled={isPending}
+                className="w-full min-h-[42px]"
               />
               {detectedBankName !== '—' && (
                 <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-semibold text-slate-700">
                   <Landmark className="w-3 h-3 text-brand shrink-0" />
                   <span>{detectedBankName}</span>
                 </div>
-              )}
-              {form.formState.errors.ifsc_code && (
-                <p className="text-[11px] text-rose-600 mt-1">
-                  {form.formState.errors.ifsc_code.message}
-                </p>
               )}
             </div>
           </div>
@@ -441,7 +474,7 @@ function ProgressTrail({ req }: { req: VendorAccountRequest }) {
       >
         <div className="font-semibold text-slate-900 truncate">1. Requested</div>
         <div className="text-[10px] text-slate-600 truncate">
-          {req.creator?.full_name || 'User'}
+          {req.creator?.full_name || '—'}
         </div>
         <div className="text-[9.5px] text-slate-400 tabular-nums truncate">
           {formatActionTimestamp(req.submitted_at || req.created_at)}
@@ -460,9 +493,9 @@ function ProgressTrail({ req }: { req: VendorAccountRequest }) {
         <div className="font-semibold truncate">2. Verified</div>
         <div className="text-[10px] truncate">
           {step2Done
-            ? req.verifier?.full_name || 'Verifier'
+            ? req.verifier?.full_name || '—'
             : step2Override
-              ? 'Owner Override'
+              ? 'Direct approval'
               : isRejected
                 ? '—'
                 : 'Pending'}
@@ -484,7 +517,7 @@ function ProgressTrail({ req }: { req: VendorAccountRequest }) {
         <div className="font-semibold truncate">3. Approved</div>
         <div className="text-[10px] truncate">
           {step3Done
-            ? req.approver?.full_name || 'Owner'
+            ? req.approver?.full_name || '—'
             : isRejected
               ? 'Not Approved'
               : 'Pending'}
@@ -508,9 +541,9 @@ function ProgressTrail({ req }: { req: VendorAccountRequest }) {
         </div>
         <div className="text-[10px] truncate">
           {step4Created
-            ? req.account_creator?.full_name || 'Accounts'
+            ? req.account_creator?.full_name || '—'
             : isRejected
-              ? req.rejecter?.full_name || 'Reviewer'
+              ? req.rejecter?.full_name || '—'
               : 'Pending'}
         </div>
         <div className="text-[9.5px] text-slate-400 tabular-nums truncate">
@@ -794,7 +827,7 @@ export function VendorApprovalsPanel({
 
       if (!showVerifyBtn && !showOverrideBtn) {
         return (
-          <span className="text-[11px] text-slate-400 italic">Awaiting Verifier</span>
+          <span className="text-[11px] text-slate-400 italic">Awaiting Verification</span>
         );
       }
 
@@ -852,7 +885,7 @@ export function VendorApprovalsPanel({
     if (req.status === 'PENDING_APPROVAL') {
       if (!canApprove) {
         return (
-          <span className="text-[11px] text-slate-400 italic">Awaiting Owner Approval</span>
+          <span className="text-[11px] text-slate-400 italic">Awaiting Approval</span>
         );
       }
       return (
@@ -1073,7 +1106,7 @@ export function VendorApprovalsPanel({
               <tbody className="divide-y divide-slate-100">
                 {filteredRequests.map((req) => {
                   const statusMeta = getStatusBadgeMeta(req.status);
-                  const bankName = getBankNameFromIfsc(req.ifsc_code);
+                  const bankName = (req.bank_name || '').trim() || getBankNameFromIfsc(req.ifsc_code);
                   const isHighlighted = highlightedId === req.id;
 
                   return (
@@ -1218,7 +1251,7 @@ export function VendorApprovalsPanel({
           <div className="lg:hidden space-y-3">
             {filteredRequests.map((req) => {
               const statusMeta = getStatusBadgeMeta(req.status);
-              const bankName = getBankNameFromIfsc(req.ifsc_code);
+              const bankName = (req.bank_name || '').trim() || getBankNameFromIfsc(req.ifsc_code);
               const isHighlighted = highlightedId === req.id;
 
               return (
@@ -1488,7 +1521,9 @@ export function VendorApprovalsPanel({
                 </div>
                 <div className="font-mono text-[11px] text-slate-700">
                   A/C: {creatingRequest.account_number} · {creatingRequest.ifsc_code} (
-                  {getBankNameFromIfsc(creatingRequest.ifsc_code)})
+                  {(creatingRequest.bank_name || '').trim() ||
+                    getBankNameFromIfsc(creatingRequest.ifsc_code)}
+                  )
                 </div>
               </div>
             )}

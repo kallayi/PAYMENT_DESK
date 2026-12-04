@@ -37,7 +37,7 @@ export const getCurrentUserContext = cache(async (): Promise<CurrentUserContext>
 
   const profileRes = await supabase
     .from('profiles')
-    .select('id, full_name, role, is_admin, is_active, created_at, updated_at')
+    .select('id, full_name, username, role, is_admin, is_active, created_at, updated_at')
     .eq('id', user.id)
     .maybeSingle();
 
@@ -48,7 +48,7 @@ export const getCurrentUserContext = cache(async (): Promise<CurrentUserContext>
         const admin = createAdminClient();
         const adminRes = await admin
           .from('profiles')
-          .select('id, full_name, role, is_admin, is_active, created_at, updated_at')
+          .select('id, full_name, username, role, is_admin, is_active, created_at, updated_at')
           .eq('id', user.id)
           .maybeSingle();
 
@@ -69,7 +69,7 @@ export const getCurrentUserContext = cache(async (): Promise<CurrentUserContext>
       const admin = createAdminClient();
       const adminRes = await admin
         .from('profiles')
-        .select('id, full_name, role, is_admin, is_active, created_at, updated_at')
+        .select('id, full_name, username, role, is_admin, is_active, created_at, updated_at')
         .eq('id', user.id)
         .maybeSingle();
 

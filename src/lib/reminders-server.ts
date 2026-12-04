@@ -1,6 +1,7 @@
 import { createAdminClient } from '@/lib/supabase/admin';
 import { formatINR, getCurrentISTInfo } from '@/lib/format';
 import { sendPushToUsers } from '@/lib/push';
+import { filterRecipientsForEvent } from '@/lib/notifications-server';
 
 /**
  * Automated due-day reminder dispatcher (IST Asia/Kolkata).
@@ -113,13 +114,19 @@ export async function checkAndDispatchDueReminders(
     for (const [companyId, companyReminders] of claimedByCompany.entries()) {
       const companyAccess = accessByCompany.get(companyId) || new Set<string>();
 
-      const recipientIds = eligibleProfiles
+      const rawRecipientIds = eligibleProfiles
         .filter(
           (p) =>
+            !p.is_admin &&
             p.role === 'PREPARER' &&
-            (Boolean(p.is_admin) || companyAccess.has(p.id))
+            companyAccess.has(p.id)
         )
         .map((p) => p.id);
+
+      const recipientIds = await filterRecipientsForEvent(
+        rawRecipientIds,
+        'REMINDER_DUE'
+      );
 
       if (recipientIds.length === 0) continue;
 
@@ -154,6 +161,7 @@ export async function checkAndDispatchDueReminders(
             title,
             body,
             url: '/reminders',
+            eventType: 'REMINDER_DUE',
             priority: 'normal',
             actionLabel: 'Open Reminders',
           });

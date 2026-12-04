@@ -1,7 +1,20 @@
 import { createAdminClient } from '@/lib/supabase/admin';
 import { sendPushToUsers } from '@/lib/push';
 import { formatINR } from '@/lib/format';
+import {
+  ADMIN_APPROVER_ALLOWED_NOTIFICATION_EVENTS,
+  ADMIN_APPROVER_ALLOWED_EVENT_LIST,
+  isNotificationAllowedForProfile,
+} from '@/lib/notification-allowlist';
+import { filterRecipientsForEvent } from '@/lib/notification-allowlist-server';
 import type { NotificationEvent } from '@/types/database';
+
+export {
+  ADMIN_APPROVER_ALLOWED_NOTIFICATION_EVENTS,
+  ADMIN_APPROVER_ALLOWED_EVENT_LIST,
+  isNotificationAllowedForProfile,
+  filterRecipientsForEvent,
+};
 
 export interface DispatchWorkflowNotificationInput {
   companyId: string;
@@ -133,7 +146,7 @@ export async function dispatchWorkflowNotification(
     const title = input.customTitle || defaultTitle;
     const body = input.customBody || defaultBody;
 
-    const recipientIds = activeProfiles
+    const rawRecipientIds = activeProfiles
       .filter(
         (p) =>
           p.id !== input.actorId &&
@@ -141,6 +154,10 @@ export async function dispatchWorkflowNotification(
           hasCompanyAccess(p)
       )
       .map((p) => p.id);
+    const recipientIds = await filterRecipientsForEvent(
+      rawRecipientIds,
+      input.eventType
+    );
     if (recipientIds.length === 0) {
       return;
     }
@@ -172,6 +189,7 @@ export async function dispatchWorkflowNotification(
         title,
         body,
         url: targetUrl,
+        eventType: input.eventType,
         priority,
         actionLabel,
         tag: pushTag,
@@ -292,11 +310,15 @@ export async function dispatchVendorRequestNotification(params: {
         break;
     }
 
-    if (recipientIds.length === 0) {
+    const filteredRecipientIds = await filterRecipientsForEvent(
+      recipientIds,
+      params.eventType
+    );
+    if (filteredRecipientIds.length === 0) {
       return;
     }
 
-    const rowsToInsert = recipientIds.map((recipientId) => ({
+    const rowsToInsert = filteredRecipientIds.map((recipientId) => ({
       company_id: params.companyId,
       recipient_user_id: recipientId,
       payment_item_id: null,
@@ -320,10 +342,11 @@ export async function dispatchVendorRequestNotification(params: {
     const pushTag = `pd-${params.eventType.toLowerCase()}-${params.vendorRequestId}`;
 
     await Promise.race([
-      sendPushToUsers(recipientIds, {
+      sendPushToUsers(filteredRecipientIds, {
         title,
         body,
         url: targetUrl,
+        eventType: params.eventType,
         priority: 'urgent',
         actionLabel,
         tag: pushTag,

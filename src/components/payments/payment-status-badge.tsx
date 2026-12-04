@@ -83,15 +83,24 @@ export function BankBadge({ shortName = 'Bank', fullName }: BankBadgeProps) {
 
 interface PaymentModeBadgeProps {
   mode?: PaymentMode | string | null;
+  isDirectBill?: boolean | null;
   chequeNumber?: string | null;
   compact?: boolean;
 }
 
 export function PaymentModeBadge({
   mode,
+  isDirectBill = false,
   chequeNumber,
   compact = false,
 }: PaymentModeBadgeProps) {
+  if (isDirectBill) {
+    return (
+      <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30 whitespace-nowrap">
+        Direct Bill
+      </span>
+    );
+  }
   if (mode === 'CHEQUE') {
     return (
       <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 whitespace-nowrap">
