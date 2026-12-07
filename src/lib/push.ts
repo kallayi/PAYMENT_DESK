@@ -8,6 +8,7 @@ export interface PushPayload {
   title: string;
   body: string;
   url: string;
+  companyCode?: string;
   eventType?: NotificationEvent;
   priority?: 'urgent' | 'normal';
   actionLabel?: string;
@@ -98,6 +99,14 @@ export async function sendPushToUsers(
     const priority: 'urgent' | 'normal' =
       payload.priority === 'urgent' ? 'urgent' : 'normal';
     const actionLabel = payload.actionLabel || 'Open Desk';
+    const rawCode = (payload.companyCode || '').trim().toUpperCase();
+    const resolvedCompanyCode = rawCode
+      ? rawCode.includes('VINMORE')
+        ? 'VINMORE'
+        : 'INDFURN'
+      : /\[VINMORE\]/i.test(payload.title || '')
+        ? 'VINMORE'
+        : 'INDFURN';
     const payloadByUserId = new Map<string, string>();
     const staleEndpoints: string[] = [];
 
@@ -111,6 +120,7 @@ export async function sendPushToUsers(
               title: payload.title,
               body: payload.body,
               url: payload.url,
+              companyCode: resolvedCompanyCode,
               priority,
               actionLabel,
               tag: payload.tag,

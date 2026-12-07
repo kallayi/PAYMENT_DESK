@@ -891,7 +891,9 @@ export function NotificationBell({
             ) : (
               visibleNotifications.map((item) => {
                 const notifCompany = item.company_id ? companyById.get(item.company_id) : undefined;
-                const isVinmoreCompany = notifCompany?.code?.toUpperCase() === 'VINMORE';
+                const isVinmoreCompany = notifCompany
+                  ? notifCompany.code?.toUpperCase() === 'VINMORE'
+                  : /\[VINMORE\]/i.test(item.title || '');
 
                 return (
                   <button
@@ -901,39 +903,37 @@ export function NotificationBell({
                     className={`w-full text-left px-4 py-3 hover:bg-slate-50 transition-colors flex items-start gap-2.5 cursor-pointer ${!item.is_read ? 'bg-brand-tint/70' : 'bg-white'
                       }`}
                   >
-                    {item.event_type === 'REMINDER_DUE' ? (
+                    <span className="relative mt-0.5 shrink-0">
                       <span
-                        className={`mt-0.5 w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${!item.is_read
-                          ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                          : 'bg-slate-100 text-slate-500'
-                          }`}
+                        style={{ backgroundColor: isVinmoreCompany ? '#0F766E' : '#7F1D1D' }}
+                        className={`w-7 h-7 rounded-lg p-1 flex items-center justify-center shadow-xs transition-opacity ${
+                          item.is_read ? 'opacity-65' : ''
+                        }`}
                       >
-                        <CalendarClock className="w-3.5 h-3.5" />
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={isVinmoreCompany ? '/brand-vinmore-icon.png' : '/brand-indfurn-icon.png'}
+                          alt={isVinmoreCompany ? 'VINMORE' : 'INDFURN'}
+                          className="w-full h-full object-contain"
+                        />
                       </span>
-                    ) : item.event_type === 'BANK_OTP_READY' ? (
-                      <span
-                        className={`mt-0.5 w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${!item.is_read
-                          ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                          : 'bg-slate-100 text-slate-500'
+                      {item.event_type === 'REMINDER_DUE' && (
+                        <span
+                          title="Recurring Reminder"
+                          className="keep-light absolute -bottom-1 -right-1 w-3.5 h-3.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 flex items-center justify-center shadow-xs"
+                        >
+                          <CalendarClock className="w-2.5 h-2.5" />
+                        </span>
+                      )}
+                      {!item.is_read && (
+                        <span
+                          aria-hidden="true"
+                          className={`absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-white dark:ring-[#0E0E11] ${
+                            isVinmoreCompany ? 'bg-teal-400' : 'bg-rose-500'
                           }`}
-                      >
-                        <BellRing className="w-3.5 h-3.5" />
-                      </span>
-                    ) : item.event_type === 'BANK_OTP_RELEASED' ? (
-                      <span
-                        className={`mt-0.5 w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${!item.is_read
-                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                          : 'bg-slate-100 text-slate-500'
-                          }`}
-                      >
-                        <BellRing className="w-3.5 h-3.5" />
-                      </span>
-                    ) : (
-                      <span
-                        className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${!item.is_read ? 'bg-brand' : 'bg-slate-200'
-                          }`}
-                      />
-                    )}
+                        />
+                      )}
+                    </span>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 min-w-0">

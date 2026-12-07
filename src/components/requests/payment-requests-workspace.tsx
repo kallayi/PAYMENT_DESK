@@ -7,7 +7,6 @@ import {
   AlertTriangle,
   ArrowRight,
   Building2,
-  Check,
   CheckCircle2,
   Clock,
   ExternalLink,
@@ -18,7 +17,6 @@ import {
   Lock,
   Paperclip,
   Plus,
-  Search,
   Send,
   Upload,
   UserPlus,
@@ -39,6 +37,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { PurposeCombobox } from '@/components/payments/purpose-combobox';
+import { SearchableVendorPicker } from '@/components/vendors/searchable-vendor-picker';
 import { DatePicker } from '@/components/ui/date-picker';
 import { IndianAmountInput } from '@/components/ui/indian-amount-input';
 import { PaymentUrlSync, usePaymentHighlight } from '@/components/layout/payment-url-sync';
@@ -97,132 +96,6 @@ function formatRelativeTime(isoString: string): string {
   } catch {
     return '';
   }
-}
-
-interface SearchableVendorPickerProps {
-  vendors: Vendor[];
-  selectedVendorId: string;
-  onSelectVendor: (vendorId: string) => void;
-  disabled?: boolean;
-  placeholder?: string;
-}
-
-function SearchableVendorPicker({
-  vendors,
-  selectedVendorId,
-  onSelectVendor,
-  disabled = false,
-  placeholder = 'Search vendor by party name, beneficiary, or IFSC...',
-}: SearchableVendorPickerProps) {
-  const [searchText, setSearchText] = React.useState('');
-  const [isOpen, setIsOpen] = React.useState(false);
-  const containerRef = React.useRef<HTMLDivElement | null>(null);
-
-  React.useEffect(() => {
-    const handleOutside = (e: MouseEvent | TouchEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setIsOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleOutside);
-    document.addEventListener('touchstart', handleOutside);
-    return () => {
-      document.removeEventListener('mousedown', handleOutside);
-      document.removeEventListener('touchstart', handleOutside);
-    };
-  }, []);
-
-  const selectedVendor = React.useMemo(
-    () => vendors.find((v) => v.id === selectedVendorId) || null,
-    [vendors, selectedVendorId]
-  );
-
-  const filtered = React.useMemo(() => {
-    const q = searchText.trim().toLowerCase();
-    if (!q) return vendors;
-    return vendors.filter(
-      (v) =>
-        (v.party_name || v.name || '').toLowerCase().includes(q) ||
-        (v.beneficiary_name || '').toLowerCase().includes(q) ||
-        (v.ifsc_code || '').toLowerCase().includes(q)
-    );
-  }, [vendors, searchText]);
-
-  return (
-    <div ref={containerRef} className="relative">
-      <div className="relative">
-        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-        <input
-          type="text"
-          disabled={disabled}
-          value={isOpen ? searchText : selectedVendor ? selectedVendor.party_name || selectedVendor.name : searchText}
-          onFocus={() => {
-            setSearchText('');
-            setIsOpen(true);
-          }}
-          onChange={(e) => {
-            setSearchText(e.target.value);
-            if (!isOpen) setIsOpen(true);
-          }}
-          placeholder={placeholder}
-          className="w-full min-h-[40px] pl-8 pr-8 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-brand disabled:opacity-50"
-        />
-        {selectedVendor && !isOpen && (
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => {
-              onSelectVendor('');
-              setSearchText('');
-              setIsOpen(true);
-            }}
-            aria-label="Clear selected vendor"
-            className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        )}
-      </div>
-
-      {isOpen && (
-        <div className="absolute left-0 right-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-xl max-h-56 overflow-y-auto z-50 divide-y divide-slate-100">
-          {filtered.length === 0 ? (
-            <div className="px-3 py-3 text-xs text-slate-500 text-center">
-              No active vendors match your search.
-            </div>
-          ) : (
-            filtered.map((v) => {
-              const name = v.party_name || v.name || 'Vendor';
-              const isSelected = v.id === selectedVendorId;
-              return (
-                <button
-                  key={v.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectVendor(v.id);
-                    setSearchText('');
-                    setIsOpen(false);
-                  }}
-                  className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${isSelected ? 'bg-brand-tint text-brand font-semibold' : 'hover:bg-slate-50 text-slate-800'
-                    }`}
-                >
-                  <div className="min-w-0">
-                    <div className="truncate font-semibold">{name}</div>
-                    <div className="text-[10px] text-slate-500 font-mono truncate">
-                      {v.beneficiary_name || name}
-                      {v.account_number ? ` · A/C ${v.account_number}` : ''}
-                      {v.ifsc_code ? ` · ${v.ifsc_code}` : ''}
-                    </div>
-                  </div>
-                  {isSelected && <Check className="w-3.5 h-3.5 text-brand shrink-0" />}
-                </button>
-              );
-            })
-          )}
-        </div>
-      )}
-    </div>
-  );
 }
 
 export function PaymentRequestsWorkspace({
@@ -388,7 +261,7 @@ export function PaymentRequestsWorkspace({
     const isDirect = Boolean(req.is_direct_bill);
     setReviewingRequest(req);
     setSubIsDirectBill(isDirect);
-    setSubPayeeName(isDirect ? req.unlisted_vendor_name || '' : '');
+    setSubPayeeName(req.unlisted_vendor_name || '');
     setSubVendorId(isDirect ? '' : req.vendor_id || '');
     const primaryBank = banks.find((b) => b.is_primary && b.is_active) || banks.find((b) => b.is_active);
     setSubBankId(primaryBank?.id || '');
@@ -589,9 +462,20 @@ export function PaymentRequestsWorkspace({
     e.preventDefault();
     if (!reviewingRequest) return;
 
+    const isChequeMode = !subIsDirectBill && subMode === 'CHEQUE';
+    const isFreeTextCheque = isChequeMode && !subVendorId;
+    const resolvedChequePayee = (
+      subPayeeName || reviewingRequest.unlisted_vendor_name || ''
+    ).trim();
+
     if (subIsDirectBill) {
-      if (subPayeeName.trim().length < 2) {
-        toast.error('Please enter a Biller / Payee Name (min 2 characters).');
+      if (subPayeeName.trim().length === 0) {
+        toast.error('Please enter the biller / payee name (e.g. KSEB, Airtel).');
+        return;
+      }
+    } else if (isFreeTextCheque) {
+      if (resolvedChequePayee.length === 0) {
+        toast.error('Please type the payee / vendor name for the cheque.');
         return;
       }
     } else if (!subVendorId) {
@@ -622,8 +506,12 @@ export function PaymentRequestsWorkspace({
       const res = await submitRequestToWorkflow({
         request_id: reviewingRequest.id,
         is_direct_bill: subIsDirectBill,
-        vendor_id: subIsDirectBill ? null : subVendorId,
-        payee_name: subIsDirectBill ? subPayeeName.trim() : null,
+        vendor_id: subIsDirectBill ? null : subVendorId || null,
+        payee_name: subIsDirectBill
+          ? subPayeeName.trim()
+          : isFreeTextCheque
+            ? resolvedChequePayee
+            : null,
         source_bank_id: subBankId,
         disbursement_mode: subMode,
         gross_amount: grossNum,
@@ -778,8 +666,8 @@ export function PaymentRequestsWorkspace({
           type="button"
           onClick={() => setActiveTab('PENDING')}
           className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap inline-flex items-center gap-2 transition-colors cursor-pointer shrink-0 ${activeTab === 'PENDING'
-            ? 'bg-brand text-white shadow-sm'
-            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              ? 'bg-brand text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
             }`}
         >
           <span>Pending Inbox ({pendingRequests.length})</span>
@@ -789,8 +677,8 @@ export function PaymentRequestsWorkspace({
           type="button"
           onClick={() => setActiveTab('SUBMITTED')}
           className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap inline-flex items-center gap-2 transition-colors cursor-pointer shrink-0 ${activeTab === 'SUBMITTED'
-            ? 'bg-emerald-700 text-white shadow-sm'
-            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              ? 'bg-emerald-700 text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
             }`}
         >
           <span>Sent to Workflow ({submittedRequests.length})</span>
@@ -800,8 +688,8 @@ export function PaymentRequestsWorkspace({
           type="button"
           onClick={() => setActiveTab('CLOSED')}
           className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap inline-flex items-center gap-2 transition-colors cursor-pointer shrink-0 ${activeTab === 'CLOSED'
-            ? 'bg-slate-900 text-white shadow-sm'
-            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              ? 'bg-slate-900 text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
             }`}
         >
           <span>Declined / Cancelled ({closedRequests.length})</span>
@@ -847,8 +735,8 @@ export function PaymentRequestsWorkspace({
                 key={req.id}
                 data-payment-id={req.id}
                 className={`bg-white rounded-xl border p-3.5 sm:p-5 shadow-sm space-y-3 transition-all ${isHighlighted
-                  ? 'border-brand ring-2 ring-brand animate-pulse'
-                  : 'border-slate-200 hover:border-slate-300'
+                    ? 'border-brand ring-2 ring-brand animate-pulse'
+                    : 'border-slate-200 hover:border-slate-300'
                   }`}
               >
                 {/* Header: Origin Badge + Vendor + Amount */}
@@ -1082,10 +970,11 @@ export function PaymentRequestsWorkspace({
               <button
                 type="button"
                 onClick={() => setNewIsDirectBill(false)}
-                className={`flex-1 py-1.5 px-3 rounded-md text-xs font-semibold transition-all cursor-pointer ${!newIsDirectBill
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-                  }`}
+                className={`flex-1 py-1.5 px-3 rounded-md text-xs font-semibold transition-all cursor-pointer ${
+                  !newIsDirectBill
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
               >
                 Vendor Payment
               </button>
@@ -1095,10 +984,11 @@ export function PaymentRequestsWorkspace({
                   setNewIsDirectBill(true);
                   setUseUnlistedVendor(false);
                 }}
-                className={`flex-1 py-1.5 px-3 rounded-md text-xs font-semibold transition-all cursor-pointer ${newIsDirectBill
-                  ? 'bg-sky-600 text-white shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-                  }`}
+                className={`flex-1 py-1.5 px-3 rounded-md text-xs font-semibold transition-all cursor-pointer ${
+                  newIsDirectBill
+                    ? 'bg-sky-600 text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
               >
                 Utility / Direct Bill
               </button>
@@ -1406,411 +1296,459 @@ export function PaymentRequestsWorkspace({
               reviewingRequest.requester?.full_name || 'Requester';
 
             return (
-              <form onSubmit={handleSubmitToWorkflow} className="space-y-4">
-                {/* STRICT VENDOR LOCK SECTION */}
-                {hasLockedExistingVendor ? (
-                  <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-3.5 space-y-2">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                        Company Vendor
-                      </span>
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-200/80 border border-slate-300/70 text-[10px] font-bold text-slate-700">
-                        <Lock className="w-3 h-3 shrink-0" />
-                        <span>Locked by Requester</span>
-                      </span>
-                    </div>
-
-                    {lockedVendor ? (
-                      <div className="space-y-1">
-                        <p className="text-sm font-bold text-slate-900">
-                          {lockedVendor.party_name || lockedVendor.name}
-                        </p>
-                        <p className="text-xs text-slate-600">
-                          Beneficiary:{' '}
-                          <span className="font-semibold text-slate-800">
-                            {lockedVendor.beneficiary_name ||
-                              lockedVendor.party_name ||
-                              lockedVendor.name}
-                          </span>
-                        </p>
-                        <div className="flex items-center gap-2 flex-wrap text-xs text-slate-600 pt-0.5">
-                          <span className="inline-flex items-center gap-1 font-medium text-slate-800">
-                            <Landmark className="w-3.5 h-3.5 text-brand shrink-0" />
-                            {(lockedVendor.bank_name || '').trim() || getBankNameFromIfsc(lockedVendor.ifsc_code)}
-                          </span>
-                          <span className="text-slate-300">·</span>
-                          <span className="font-mono text-slate-800">
-                            A/C {formatVendorMaskedAc(lockedVendor.account_number || lockedVendor.bank_account_no)}
-                          </span>
-                          {lockedVendor.ifsc_code && (
-                            <>
-                              <span className="text-slate-300">·</span>
-                              <span className="font-mono font-semibold text-slate-800">
-                                {lockedVendor.ifsc_code}
-                              </span>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    ) : (
-                      <p className="text-xs text-rose-600 font-medium">
-                        Locked vendor record could not be loaded.
-                      </p>
-                    )}
+            <form onSubmit={handleSubmitToWorkflow} className="space-y-4">
+              {/* STRICT VENDOR LOCK SECTION */}
+              {hasLockedExistingVendor ? (
+                <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      Company Vendor
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-200/80 border border-slate-300/70 text-[10px] font-bold text-slate-700">
+                      <Lock className="w-3 h-3 shrink-0" />
+                      <span>Locked by Requester</span>
+                    </span>
                   </div>
-                ) : linkedSubVendor ? (
-                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-3.5 space-y-2">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
-                        Company Vendor
-                      </span>
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 border border-emerald-300 text-[10px] font-bold text-emerald-800">
-                        <CheckCircle2 className="w-3 h-3 shrink-0" />
-                        <span>Created &amp; Linked ✓</span>
-                      </span>
-                    </div>
 
+                  {lockedVendor ? (
                     <div className="space-y-1">
                       <p className="text-sm font-bold text-slate-900">
-                        {linkedSubVendor.party_name || linkedSubVendor.name}
+                        {lockedVendor.party_name || lockedVendor.name}
                       </p>
-                      <p className="text-xs text-slate-700">
+                      <p className="text-xs text-slate-600">
                         Beneficiary:{' '}
-                        <span className="font-semibold text-slate-900">
-                          {linkedSubVendor.beneficiary_name ||
-                            linkedSubVendor.party_name ||
-                            linkedSubVendor.name}
+                        <span className="font-semibold text-slate-800">
+                          {lockedVendor.beneficiary_name ||
+                            lockedVendor.party_name ||
+                            lockedVendor.name}
                         </span>
                       </p>
-                      <div className="flex items-center gap-2 flex-wrap text-xs text-slate-700 pt-0.5">
-                        <span className="inline-flex items-center gap-1 font-medium text-slate-900">
-                          <Landmark className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                          {(linkedSubVendor.bank_name || '').trim() || getBankNameFromIfsc(linkedSubVendor.ifsc_code)}
+                      <div className="flex items-center gap-2 flex-wrap text-xs text-slate-600 pt-0.5">
+                        <span className="inline-flex items-center gap-1 font-medium text-slate-800">
+                          <Landmark className="w-3.5 h-3.5 text-brand shrink-0" />
+                          {(lockedVendor.bank_name || '').trim() || getBankNameFromIfsc(lockedVendor.ifsc_code)}
                         </span>
-                        <span className="text-emerald-300">·</span>
-                        <span className="font-mono text-slate-900">
-                          A/C {formatVendorMaskedAc(linkedSubVendor.account_number || linkedSubVendor.bank_account_no)}
+                        <span className="text-slate-300">·</span>
+                        <span className="font-mono text-slate-800">
+                          A/C {formatVendorMaskedAc(lockedVendor.account_number || lockedVendor.bank_account_no)}
                         </span>
-                        {linkedSubVendor.ifsc_code && (
+                        {lockedVendor.ifsc_code && (
                           <>
-                            <span className="text-emerald-300">·</span>
-                            <span className="font-mono font-semibold text-slate-900">
-                              {linkedSubVendor.ifsc_code}
+                            <span className="text-slate-300">·</span>
+                            <span className="font-mono font-semibold text-slate-800">
+                              {lockedVendor.ifsc_code}
                             </span>
                           </>
                         )}
                       </div>
                     </div>
+                  ) : (
+                    <p className="text-xs text-rose-600 font-medium">
+                      Locked vendor record could not be loaded.
+                    </p>
+                  )}
+                </div>
+              ) : linkedSubVendor ? (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
+                      Company Vendor
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 border border-emerald-300 text-[10px] font-bold text-emerald-800">
+                      <CheckCircle2 className="w-3 h-3 shrink-0" />
+                      <span>Created &amp; Linked ✓</span>
+                    </span>
                   </div>
-                ) : !hasLockedExistingVendor && subIsDirectBill ? (
-                  <div className="rounded-xl border border-sky-200 bg-sky-50/80 p-3.5 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-100 border border-sky-300 text-[10px] font-bold uppercase tracking-wide text-sky-800">
-                        <span>Utility / Direct Bill (No Vendor A/C Needed)</span>
+
+                  <div className="space-y-1">
+                    <p className="text-sm font-bold text-slate-900">
+                      {linkedSubVendor.party_name || linkedSubVendor.name}
+                    </p>
+                    <p className="text-xs text-slate-700">
+                      Beneficiary:{' '}
+                      <span className="font-semibold text-slate-900">
+                        {linkedSubVendor.beneficiary_name ||
+                          linkedSubVendor.party_name ||
+                          linkedSubVendor.name}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => setSubIsDirectBill(false)}
-                        className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 underline cursor-pointer"
-                      >
-                        Link to a Vendor instead
-                      </button>
-                    </div>
-                    <div>
-                      <Label htmlFor="sub-direct-payee" className="block text-xs font-semibold text-slate-700 mb-1">
-                        Biller / Payee Name <span className="text-rose-600">*</span>
-                      </Label>
-                      <Input
-                        id="sub-direct-payee"
-                        type="text"
-                        required
-                        value={subPayeeName}
-                        onChange={(e) => setSubPayeeName(e.target.value)}
-                        placeholder="e.g. KSEB, Airtel, BSNL"
-                        disabled={isSubmittingWorkflow}
-                        className="min-h-[38px] text-sm bg-white"
-                      />
+                    </p>
+                    <div className="flex items-center gap-2 flex-wrap text-xs text-slate-700 pt-0.5">
+                      <span className="inline-flex items-center gap-1 font-medium text-slate-900">
+                        <Landmark className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                        {(linkedSubVendor.bank_name || '').trim() || getBankNameFromIfsc(linkedSubVendor.ifsc_code)}
+                      </span>
+                      <span className="text-emerald-300">·</span>
+                      <span className="font-mono text-slate-900">
+                        A/C {formatVendorMaskedAc(linkedSubVendor.account_number || linkedSubVendor.bank_account_no)}
+                      </span>
+                      {linkedSubVendor.ifsc_code && (
+                        <>
+                          <span className="text-emerald-300">·</span>
+                          <span className="font-mono font-semibold text-slate-900">
+                            {linkedSubVendor.ifsc_code}
+                          </span>
+                        </>
+                      )}
                     </div>
                   </div>
-                ) : (
-                  <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex flex-col gap-2.5">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                      <div className="space-y-1 min-w-0">
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-[10px] font-bold uppercase tracking-wide text-amber-900">
-                          <AlertTriangle className="w-3 h-3 shrink-0" />
-                          <span>New Vendor · Not in Company Database</span>
-                        </span>
-                        <p className="text-xs text-amber-900 leading-snug">
-                          {reviewingRequesterName} requested &ldquo;{reviewingRequest.unlisted_vendor_name || 'Vendor'}&rdquo;, which isn&apos;t in {companyName}&apos;s vendor list yet.
-                        </p>
-                      </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={() =>
-                          openAddVendorModal(
-                            'REVIEW_MODAL',
-                            reviewingRequest.unlisted_vendor_name || ''
-                          )
+                </div>
+              ) : !hasLockedExistingVendor && subIsDirectBill ? (
+                <div className="rounded-xl border border-sky-200 bg-sky-50/80 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-100 border border-sky-300 text-[10px] font-bold uppercase tracking-wide text-sky-800">
+                      <span>Utility / Direct Bill (No Vendor A/C Needed)</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSubIsDirectBill(false)}
+                      className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 underline cursor-pointer"
+                    >
+                      Link to a Vendor instead
+                    </button>
+                  </div>
+                  <div>
+                    <Label htmlFor="sub-direct-payee" className="block text-xs font-semibold text-slate-700 mb-1">
+                      Biller / Payee Name <span className="text-rose-600">*</span>
+                    </Label>
+                    <Input
+                      id="sub-direct-payee"
+                      type="text"
+                      required
+                      value={subPayeeName}
+                      onChange={(e) => setSubPayeeName(e.target.value)}
+                      placeholder="e.g. KSEB, Airtel, BSNL"
+                      disabled={isSubmittingWorkflow}
+                      className="min-h-[38px] text-sm bg-white"
+                    />
+                  </div>
+                </div>
+              ) : !hasLockedExistingVendor && subMode === 'CHEQUE' ? (
+                <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-100 border border-blue-300 text-[10px] font-bold uppercase tracking-wide text-blue-800">
+                      <span>Cheque Payee (Not Saved to Vendor Master)</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openAddVendorModal(
+                          'REVIEW_MODAL',
+                          subPayeeName || reviewingRequest.unlisted_vendor_name || ''
+                        )
+                      }
+                      className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 underline cursor-pointer"
+                    >
+                      + Save to Vendors instead
+                    </button>
+                  </div>
+                  <div>
+                    <Label htmlFor="sub-cheque-payee" className="block text-xs font-semibold text-slate-700 mb-1">
+                      Payee / Vendor Name <span className="text-rose-600">*</span>
+                    </Label>
+                    <Input
+                      id="sub-cheque-payee"
+                      type="text"
+                      required
+                      value={subPayeeName}
+                      onChange={(e) => setSubPayeeName(e.target.value)}
+                      placeholder="Type cheque payee name (not saved to Vendors)"
+                      disabled={isSubmittingWorkflow}
+                      className="min-h-[38px] text-sm bg-white"
+                    />
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Saved directly on this cheque entry — will not be added to Vendor Master.
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex flex-col gap-2.5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div className="space-y-1 min-w-0">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-[10px] font-bold uppercase tracking-wide text-amber-900">
+                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                        <span>New Vendor · Not in Company Database</span>
+                      </span>
+                      <p className="text-xs text-amber-900 leading-snug">
+                        {reviewingRequesterName} requested &ldquo;{reviewingRequest.unlisted_vendor_name || 'Vendor'}&rdquo;, which isn&apos;t in {companyName}&apos;s vendor list yet.
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() =>
+                        openAddVendorModal(
+                          'REVIEW_MODAL',
+                          reviewingRequest.unlisted_vendor_name || ''
+                        )
+                      }
+                      className="min-h-[38px] px-3.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm shrink-0 cursor-pointer"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>+ Create Vendor &amp; Link</span>
+                    </Button>
+                  </div>
+                  <div className="flex items-center justify-end border-t border-amber-200/70 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSubIsDirectBill(true);
+                        if (!subPayeeName.trim()) {
+                          setSubPayeeName(reviewingRequest.unlisted_vendor_name || '');
                         }
-                        className="min-h-[38px] px-3.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm shrink-0 cursor-pointer"
-                      >
-                        <UserPlus className="w-3.5 h-3.5" />
-                        <span>+ Create Vendor &amp; Link</span>
-                      </Button>
-                    </div>
-                    <div className="flex items-center justify-end border-t border-amber-200/70 pt-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSubIsDirectBill(true);
-                          if (!subPayeeName.trim()) {
-                            setSubPayeeName(reviewingRequest.unlisted_vendor_name || '');
-                          }
-                        }}
-                        className="text-[11px] font-semibold text-sky-800 hover:underline cursor-pointer"
-                      >
-                        Or submit as Utility / Direct Bill (No Vendor A/C needed) →
-                      </button>
-                    </div>
+                      }}
+                      className="text-[11px] font-semibold text-sky-800 hover:underline cursor-pointer"
+                    >
+                      Or submit as Utility / Direct Bill (No Vendor A/C needed) →
+                    </button>
                   </div>
-                )}
+                </div>
+              )}
 
-                {/* PROMINENT SOURCE BANK PICKER WITH LIVE BALANCES & PROJECTED REMAINING */}
-                <div className="space-y-2">
-                  <Label className="block text-xs font-semibold text-slate-700">
-                    Source Bank (Live Balance) <span className="text-rose-600">*</span>
-                  </Label>
+              {/* PROMINENT SOURCE BANK PICKER WITH LIVE BALANCES & PROJECTED REMAINING */}
+              <div className="space-y-2">
+                <Label className="block text-xs font-semibold text-slate-700">
+                  Source Bank (Live Balance) <span className="text-rose-600">*</span>
+                </Label>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {banks
-                      .filter((b) => b.is_active)
-                      .map((bank) => {
-                        const isPicked = subBankId === bank.id;
-                        const bal = Number(bank.available_balance ?? 0);
-                        const proj = bal - subNetPayable;
-                        const shortCode = bank.short_code || bank.short_name || 'BANK';
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {banks
+                    .filter((b) => b.is_active)
+                    .map((bank) => {
+                      const isPicked = subBankId === bank.id;
+                      const bal = Number(bank.available_balance ?? 0);
+                      const proj = bal - subNetPayable;
+                      const shortCode = bank.short_code || bank.short_name || 'BANK';
 
-                        return (
-                          <button
-                            key={bank.id}
-                            type="button"
-                            onClick={() => setSubBankId(bank.id)}
-                            disabled={isSubmittingWorkflow}
-                            className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${isPicked
+                      return (
+                        <button
+                          key={bank.id}
+                          type="button"
+                          onClick={() => setSubBankId(bank.id)}
+                          disabled={isSubmittingWorkflow}
+                          className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${isPicked
                               ? 'border-brand ring-1 ring-brand bg-brand-tint/60'
                               : 'border-slate-200 bg-white hover:bg-slate-50'
-                              }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-bold text-slate-900 inline-flex items-center gap-1.5 truncate">
-                                <Landmark className="w-3.5 h-3.5 text-brand shrink-0" />
-                                <span className="truncate">{shortCode}</span>
+                            }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-slate-900 inline-flex items-center gap-1.5 truncate">
+                              <Landmark className="w-3.5 h-3.5 text-brand shrink-0" />
+                              <span className="truncate">{shortCode}</span>
+                            </span>
+                            <span className="text-xs font-bold tabular-nums text-slate-900">
+                              {formatINR(bal)}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-slate-500 mt-1 flex items-center justify-between gap-2 tabular-nums">
+                            <span className="truncate">{bank.bank_name || bank.full_name}</span>
+                            {isPicked && (
+                              <span
+                                className={`font-bold shrink-0 ${proj < 0 ? 'text-rose-600' : 'text-emerald-700'
+                                  }`}
+                              >
+                                Left: {formatINR(proj)}
                               </span>
-                              <span className="text-xs font-bold tabular-nums text-slate-900">
-                                {formatINR(bal)}
-                              </span>
-                            </div>
-                            <div className="text-[10px] text-slate-500 mt-1 flex items-center justify-between gap-2 tabular-nums">
-                              <span className="truncate">{bank.bank_name || bank.full_name}</span>
-                              {isPicked && (
-                                <span
-                                  className={`font-bold shrink-0 ${proj < 0 ? 'text-rose-600' : 'text-emerald-700'
-                                    }`}
-                                >
-                                  Left: {formatINR(proj)}
-                                </span>
-                              )}
-                            </div>
-                          </button>
-                        );
-                      })}
-                  </div>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                </div>
 
-                  {selectedBankObj && (
-                    <div
-                      className={`px-3 py-2 rounded-lg border text-xs flex items-center justify-between gap-2 tabular-nums ${isBankShortfall
+                {selectedBankObj && (
+                  <div
+                    className={`px-3 py-2 rounded-lg border text-xs flex items-center justify-between gap-2 tabular-nums ${isBankShortfall
                         ? 'bg-rose-50 border-rose-200 text-rose-700'
                         : 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                        }`}
-                    >
-                      <span className="inline-flex items-center gap-1.5 font-semibold">
-                        {isBankShortfall ? (
-                          <>
-                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                            <span>
-                              Insufficient balance in {selectedBankObj.short_code || selectedBankObj.short_name} (Shortfall {formatINR(Math.abs(projectedRemaining))})
-                            </span>
-                          </>
-                        ) : (
-                          <>
-                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                            <span>
-                              Projected remaining after payment:
-                            </span>
-                          </>
-                        )}
-                      </span>
-                      <span className="font-bold shrink-0">{formatINR(projectedRemaining)}</span>
-                    </div>
+                      }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5 font-semibold">
+                      {isBankShortfall ? (
+                        <>
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            Insufficient balance in {selectedBankObj.short_code || selectedBankObj.short_name} (Shortfall {formatINR(Math.abs(projectedRemaining))})
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            Projected remaining after payment:
+                          </span>
+                        </>
+                      )}
+                    </span>
+                    <span className="font-bold shrink-0">{formatINR(projectedRemaining)}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Disbursement Mode + Gross / TDS / Net Payable */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                <div className="sm:col-span-5">
+                  <Label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Mode
+                  </Label>
+                  <div className="grid grid-cols-3 p-0.5 rounded-lg bg-slate-100 border border-slate-200 gap-0.5">
+                    {(['NEFT_RTGS', 'IMPS', 'CHEQUE'] as const).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setSubMode(mode)}
+                        className={`min-h-[34px] px-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${subMode === mode
+                            ? 'bg-white text-slate-900 shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                      >
+                        {mode === 'NEFT_RTGS' ? 'NEFT / RTGS' : mode === 'IMPS' ? 'IMPS' : 'Cheque'}
+                      </button>
+                    ))}
+                  </div>
+                  {subMode === 'IMPS' && (
+                    <p className="mt-1 text-[10px] font-medium text-emerald-700">
+                      Instant 24×7 transfer
+                    </p>
                   )}
                 </div>
 
-                {/* Disbursement Mode + Gross / TDS / Net Payable */}
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                  <div className="sm:col-span-5">
-                    <Label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Mode
-                    </Label>
-                    <div className="grid grid-cols-3 p-0.5 rounded-lg bg-slate-100 border border-slate-200 gap-0.5">
-                      {(['NEFT_RTGS', 'IMPS', 'CHEQUE'] as const).map((mode) => (
-                        <button
-                          key={mode}
-                          type="button"
-                          onClick={() => setSubMode(mode)}
-                          className={`min-h-[34px] px-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${subMode === mode
-                            ? 'bg-white text-slate-900 shadow-sm'
-                            : 'text-slate-600 hover:text-slate-900'
-                            }`}
-                        >
-                          {mode === 'NEFT_RTGS' ? 'NEFT / RTGS' : mode === 'IMPS' ? 'IMPS' : 'Cheque'}
-                        </button>
-                      ))}
-                    </div>
-                    {subMode === 'IMPS' && (
-                      <p className="mt-1 text-[10px] font-medium text-emerald-700">
-                        Instant 24×7 transfer
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="sm:col-span-4">
-                    <Label htmlFor="sub-gross" className="block text-xs font-semibold text-slate-700 mb-1">
-                      Gross Amount (₹) <span className="text-rose-600">*</span>
-                    </Label>
-                    <IndianAmountInput
-                      id="sub-gross"
-                      required
-                      value={subGrossAmount}
-                      onValueChange={setSubGrossAmount}
-                      disabled={isSubmittingWorkflow}
-                      className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 min-h-[40px] text-sm tabular-nums font-semibold"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-3">
-                    <Label htmlFor="sub-tds" className="block text-xs font-semibold text-slate-700 mb-1">
-                      TDS (₹)
-                    </Label>
-                    <IndianAmountInput
-                      id="sub-tds"
-                      value={subTdsAmount}
-                      onValueChange={setSubTdsAmount}
-                      disabled={isSubmittingWorkflow}
-                      className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 min-h-[40px] text-sm tabular-nums"
-                    />
-                  </div>
-                </div>
-
-                <div className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-600">Net Payable to Disburse:</span>
-                  <span className="text-sm font-bold text-slate-900 tabular-nums">
-                    {formatINR(subNetPayable)}
-                  </span>
-                </div>
-
-                {/* Invoice Ref, Due Date & Purpose */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <Label htmlFor="sub-inv" className="block text-xs font-semibold text-slate-700 mb-1">
-                      Invoice / Reference ID
-                    </Label>
-                    <Input
-                      id="sub-inv"
-                      type="text"
-                      value={subInvoiceRef}
-                      onChange={(e) => setSubInvoiceRef(e.target.value)}
-                      placeholder="NA"
-                      disabled={isSubmittingWorkflow}
-                      className="min-h-[40px] text-xs font-mono"
-                    />
-                    <p className="text-[10px] text-slate-500 mt-1">
-                      Optional — shown as &ldquo;Remark&rdquo; on Payment Advice slip (uses Purpose if left blank)
-                    </p>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <Label htmlFor="sub-purpose" className="block text-xs font-semibold text-slate-700 mb-1">
-                      Purpose <span className="text-rose-600">*</span>
-                    </Label>
-                    <PurposeCombobox
-                      id="sub-purpose"
-                      value={subPurpose}
-                      onChange={setSubPurpose}
-                      purposes={purposes}
-                      onPurposesChange={setPurposes}
-                      disabled={isSubmittingWorkflow}
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <Label htmlFor="sub-due" className="block text-xs font-semibold text-slate-700 mb-1">
-                      Due Date
-                    </Label>
-                    <DatePicker
-                      id="sub-due"
-                      value={subDueDate}
-                      onChange={setSubDueDate}
-                      placeholder="Select due date"
-                      disabled={isSubmittingWorkflow}
-                      allowClear
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <Label htmlFor="sub-remarks" className="block text-xs font-semibold text-slate-700 mb-1">
-                      Remarks
-                    </Label>
-                    <Input
-                      id="sub-remarks"
-                      type="text"
-                      value={subRemarks}
-                      onChange={(e) => setSubRemarks(e.target.value)}
-                      disabled={isSubmittingWorkflow}
-                      className="min-h-[40px] text-xs"
-                    />
-                  </div>
-                </div>
-
-                <DialogFooter className="pt-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => setReviewingRequest(null)}
+                <div className="sm:col-span-4">
+                  <Label htmlFor="sub-gross" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Gross Amount (₹) <span className="text-rose-600">*</span>
+                  </Label>
+                  <IndianAmountInput
+                    id="sub-gross"
+                    required
+                    value={subGrossAmount}
+                    onValueChange={setSubGrossAmount}
                     disabled={isSubmittingWorkflow}
-                    className="min-h-[40px] cursor-pointer"
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    type="submit"
-                    disabled={isSubmittingWorkflow || !subBankId || !subVendorId}
-                    className="min-h-[40px] bg-brand hover:bg-brand-hover text-white font-semibold cursor-pointer"
-                  >
-                    {isSubmittingWorkflow ? (
-                      <span className="inline-flex items-center gap-1.5">
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Submitting...</span>
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1.5">
-                        <Building2 className="w-3.5 h-3.5" />
-                        <span>Approve &amp; Submit to Workflow</span>
-                      </span>
-                    )}
-                  </Button>
-                </DialogFooter>
-              </form>
+                    className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 min-h-[40px] text-sm tabular-nums font-semibold"
+                  />
+                </div>
+
+                <div className="sm:col-span-3">
+                  <Label htmlFor="sub-tds" className="block text-xs font-semibold text-slate-700 mb-1">
+                    TDS (₹)
+                  </Label>
+                  <IndianAmountInput
+                    id="sub-tds"
+                    value={subTdsAmount}
+                    onValueChange={setSubTdsAmount}
+                    disabled={isSubmittingWorkflow}
+                    className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 min-h-[40px] text-sm tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-600">Net Payable to Disburse:</span>
+                <span className="text-sm font-bold text-slate-900 tabular-nums">
+                  {formatINR(subNetPayable)}
+                </span>
+              </div>
+
+              {/* Invoice Ref, Due Date & Purpose */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <Label htmlFor="sub-inv" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Invoice / Reference ID
+                  </Label>
+                  <Input
+                    id="sub-inv"
+                    type="text"
+                    value={subInvoiceRef}
+                    onChange={(e) => setSubInvoiceRef(e.target.value)}
+                    placeholder="NA"
+                    disabled={isSubmittingWorkflow}
+                    className="min-h-[40px] text-xs font-mono"
+                  />
+                  <p className="text-[10px] text-slate-500 mt-1">
+                    Optional — shown as &ldquo;Remark&rdquo; on Payment Advice slip (uses Purpose if left blank)
+                  </p>
+                </div>
+                <div className="sm:col-span-2">
+                  <Label htmlFor="sub-purpose" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Purpose <span className="text-rose-600">*</span>
+                  </Label>
+                  <PurposeCombobox
+                    id="sub-purpose"
+                    value={subPurpose}
+                    onChange={setSubPurpose}
+                    purposes={purposes}
+                    onPurposesChange={setPurposes}
+                    disabled={isSubmittingWorkflow}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <Label htmlFor="sub-due" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Due Date
+                  </Label>
+                  <DatePicker
+                    id="sub-due"
+                    value={subDueDate}
+                    onChange={setSubDueDate}
+                    placeholder="Select due date"
+                    disabled={isSubmittingWorkflow}
+                    allowClear
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <Label htmlFor="sub-remarks" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Remarks
+                  </Label>
+                  <Input
+                    id="sub-remarks"
+                    type="text"
+                    value={subRemarks}
+                    onChange={(e) => setSubRemarks(e.target.value)}
+                    disabled={isSubmittingWorkflow}
+                    className="min-h-[40px] text-xs"
+                  />
+                </div>
+              </div>
+
+              <DialogFooter className="pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setReviewingRequest(null)}
+                  disabled={isSubmittingWorkflow}
+                  className="min-h-[40px] cursor-pointer"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={
+                    isSubmittingWorkflow ||
+                    !subBankId ||
+                    (subIsDirectBill
+                      ? !subPayeeName.trim()
+                      : subMode === 'CHEQUE' &&
+                          !hasLockedExistingVendor &&
+                          !linkedSubVendor
+                        ? !subPayeeName.trim()
+                        : !subVendorId)
+                  }
+                  className="min-h-[40px] bg-brand hover:bg-brand-hover text-white font-semibold cursor-pointer"
+                >
+                  {isSubmittingWorkflow ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Submitting...</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Building2 className="w-3.5 h-3.5" />
+                      <span>Approve &amp; Submit to Workflow</span>
+                    </span>
+                  )}
+                </Button>
+              </DialogFooter>
+            </form>
             );
           })()}
         </DialogContent>

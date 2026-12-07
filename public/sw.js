@@ -1,8 +1,8 @@
-// Payment Desk Lightweight PWA Service Worker (v9 — resolved alert cleanup + badging)
+// Payment Desk Lightweight PWA Service Worker (v10 — company-branded push icons)
 // No aggressive HTML caching (preserves Next.js SSR & auth isolation).
 // Handles Web Push workflow notifications and deep-link navigation.
 
-const CACHE_NAME = 'payment-desk-static-v9';
+const CACHE_NAME = 'payment-desk-static-v10';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -70,6 +70,7 @@ self.addEventListener('push', (event) => {
     title: 'Payment Desk',
     body: 'You have a new payment workflow update.',
     url: '/',
+    companyCode: 'INDFURN',
     priority: 'normal',
     actionLabel: 'Open Desk',
     tag: null,
@@ -80,10 +81,24 @@ self.addEventListener('push', (event) => {
     try {
       const parsed = event.data.json();
       const parsedBadgeCount = Number(parsed.badgeCount);
+      const parsedTitle = parsed.title || 'Payment Desk';
+      const rawCompanyCode =
+        typeof parsed.companyCode === 'string' && parsed.companyCode.trim()
+          ? parsed.companyCode.trim().toUpperCase()
+          : '';
+      const resolvedCompanyCode = rawCompanyCode
+        ? rawCompanyCode.includes('VINMORE')
+          ? 'VINMORE'
+          : 'INDFURN'
+        : /\[VINMORE\]/i.test(parsedTitle)
+          ? 'VINMORE'
+          : 'INDFURN';
+
       payload = {
-        title: parsed.title || 'Payment Desk',
+        title: parsedTitle,
         body: parsed.body || payload.body,
         url: parsed.action_url || parsed.url || '/',
+        companyCode: resolvedCompanyCode,
         priority: parsed.priority === 'urgent' ? 'urgent' : 'normal',
         actionLabel:
           typeof parsed.actionLabel === 'string' && parsed.actionLabel.trim()
@@ -105,8 +120,15 @@ self.addEventListener('push', (event) => {
   }
 
   const isUrgent = payload.priority === 'urgent';
-  const icon = isUrgent ? '/icon-urgent-192.png?v=1' : '/icon-192.png?v=3';
-  const badge = '/badge-72.png?v=4';
+  const isVinmore =
+    String(payload.companyCode || '').toUpperCase().includes('VINMORE') ||
+    /\[VINMORE\]/i.test(payload.title || '');
+  const icon = isVinmore
+    ? '/notif-icon-vinmore.png?v=1'
+    : '/notif-icon-indfurn.png?v=1';
+  const badge = isVinmore
+    ? '/notif-badge-vinmore.png?v=1'
+    : '/notif-badge-indfurn.png?v=1';
   const vibrate = isUrgent ? [300, 100, 300, 100, 300] : [180, 90, 180];
   const tag = payload.tag || `payment-desk-${Date.now()}`;
   const actions = [

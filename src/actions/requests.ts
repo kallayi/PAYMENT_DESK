@@ -118,6 +118,7 @@ function getTodayISTDateString(): string {
 
 async function sendDirectRequestNotifications(params: {
   companyId: string;
+  companyCode?: string;
   recipientIds: string[];
   eventType: NotificationEvent;
   title: string;
@@ -166,6 +167,7 @@ async function sendDirectRequestNotifications(params: {
         title: params.title,
         body: params.body,
         url: params.pushUrl,
+        companyCode: params.companyCode,
         eventType: params.eventType,
         priority: params.priority,
         actionLabel: params.actionLabel,
@@ -399,6 +401,7 @@ export async function createPaymentRequest(
 
   await sendDirectRequestNotifications({
     companyId: activeCompany.id,
+    companyCode: activeCompany.code,
     recipientIds: preparerIds,
     eventType: 'PAYMENT_REQUEST_CREATED',
     title: `New Payment Request from ${profile.full_name}`,
@@ -663,6 +666,7 @@ export async function submitRequestToWorkflow(
 
   await sendDirectRequestNotifications({
     companyId: activeCompany.id,
+    companyCode: activeCompany.code,
     recipientIds: verifierIds,
     eventType: 'SUBMITTED_FOR_VERIFICATION',
     title: `[${companyCode}] New Payment Pending Verification`,
@@ -779,6 +783,7 @@ export async function declinePaymentRequest(input: {
   if (existingReq.requested_by !== user.id) {
     await sendDirectRequestNotifications({
       companyId: activeCompany.id,
+      companyCode: activeCompany.code,
       recipientIds: [existingReq.requested_by],
       eventType: 'PAYMENT_REQUEST_DECLINED',
       title: `[${companyCode}] Payment Request Declined`,

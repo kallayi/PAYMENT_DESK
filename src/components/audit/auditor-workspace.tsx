@@ -1106,11 +1106,10 @@ export function AuditorWorkspace({
                     <tr
                       key={item.id}
                       onClick={() => setReviewPayment(item)}
-                      className={`transition-colors cursor-pointer ${
-                        isSelected
-                          ? 'bg-brand/5 hover:bg-brand/10 ring-1 ring-inset ring-brand/30'
-                          : 'hover:bg-slate-50/70'
-                      }`}
+                      className={`transition-colors cursor-pointer ${isSelected
+                        ? 'bg-brand/5 hover:bg-brand/10 ring-1 ring-inset ring-brand/30'
+                        : 'hover:bg-slate-50/70'
+                        }`}
                     >
                       <td
                         className="py-3 pl-3.5 pr-1 w-9"
@@ -1276,11 +1275,10 @@ export function AuditorWorkspace({
                 <div
                   key={item.id}
                   onClick={() => setReviewPayment(item)}
-                  className={`bg-white rounded-xl border p-4 shadow-sm space-y-2 cursor-pointer transition-all ${
-                    isSelected
-                      ? 'border-brand ring-1 ring-brand/40 bg-brand/5'
-                      : 'border-slate-200'
-                  }`}
+                  className={`bg-white rounded-xl border p-4 shadow-sm space-y-2 cursor-pointer transition-all ${isSelected
+                    ? 'border-brand ring-1 ring-brand/40 bg-brand/5'
+                    : 'border-slate-200'
+                    }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-start gap-2.5 min-w-0">
@@ -1818,22 +1816,20 @@ export function AuditorWorkspace({
                       <button
                         type="button"
                         onClick={() => setBatchDrawerTab('LIST')}
-                        className={`min-h-[38px] py-1.5 px-3 rounded-md text-xs font-semibold transition-colors ${
-                          batchDrawerTab === 'LIST'
-                            ? 'bg-white text-slate-900 shadow-sm'
-                            : 'text-slate-600'
-                        }`}
+                        className={`min-h-[38px] py-1.5 px-3 rounded-md text-xs font-semibold transition-colors ${batchDrawerTab === 'LIST'
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600'
+                          }`}
                       >
                         Payments List ({batchChildren.length})
                       </button>
                       <button
                         type="button"
                         onClick={() => setBatchDrawerTab('PROOF')}
-                        className={`min-h-[38px] py-1.5 px-3 rounded-md text-xs font-semibold transition-colors ${
-                          batchDrawerTab === 'PROOF'
-                            ? 'bg-white text-slate-900 shadow-sm'
-                            : 'text-slate-600'
-                        }`}
+                        className={`min-h-[38px] py-1.5 px-3 rounded-md text-xs font-semibold transition-colors ${batchDrawerTab === 'PROOF'
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600'
+                          }`}
                       >
                         Bank Proof PDF
                       </button>
@@ -1845,9 +1841,8 @@ export function AuditorWorkspace({
                 <div className="flex-1 min-h-0 overflow-hidden grid grid-cols-1 md:grid-cols-12">
                   {/* LEFT PANE: BATCH PAYMENTS TABLE + PER-ROW AUDIT CONTROLS */}
                   <div
-                    className={`md:col-span-6 h-full overflow-y-auto p-4 sm:p-5 md:border-r border-slate-200 space-y-3 ${
-                      batchDrawerTab === 'LIST' ? 'block' : 'hidden md:block'
-                    }`}
+                    className={`md:col-span-6 h-full overflow-y-auto p-4 sm:p-5 md:border-r border-slate-200 space-y-3 ${batchDrawerTab === 'LIST' ? 'block' : 'hidden md:block'
+                      }`}
                   >
                     {(reviewBatch.notes || reviewBatch.audit_note) && (
                       <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs space-y-1">
@@ -1983,11 +1978,10 @@ export function AuditorWorkspace({
                               return (
                                 <React.Fragment key={item.id}>
                                   <tr
-                                    className={`align-top transition-colors ${
-                                      isBatchItemSelected
-                                        ? 'bg-brand/5 hover:bg-brand/10'
-                                        : 'hover:bg-slate-50/50'
-                                    }`}
+                                    className={`align-top transition-colors ${isBatchItemSelected
+                                      ? 'bg-brand/5 hover:bg-brand/10'
+                                      : 'hover:bg-slate-50/50'
+                                      }`}
                                   >
                                     <td
                                       className="py-2.5 pl-3 pr-1 w-8"
@@ -2168,9 +2162,8 @@ export function AuditorWorkspace({
 
                   {/* RIGHT PANE: EMBEDDED COMBINED BANK PROOF PDF/IMAGE */}
                   <div
-                    className={`md:col-span-6 h-full flex flex-col bg-slate-100/80 ${
-                      batchDrawerTab === 'PROOF' ? 'flex' : 'hidden md:flex'
-                    }`}
+                    className={`md:col-span-6 h-full flex flex-col bg-slate-100/80 ${batchDrawerTab === 'PROOF' ? 'flex' : 'hidden md:flex'
+                      }`}
                   >
                     <div className="px-4 py-2.5 bg-white border-b border-slate-200 flex items-center justify-between text-xs shrink-0">
                       <span className="font-semibold text-slate-700 flex items-center gap-1.5">

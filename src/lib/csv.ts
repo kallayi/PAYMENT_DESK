@@ -74,7 +74,7 @@ export function generatePaymentsCSV(items: PaymentItem[]): string {
       sanitizeCSVCell(item.vendor?.ifsc_code || '', true),
       sanitizeCSVCell(item.invoice_ref),
       sanitizeCSVCell(item.purpose),
-      sanitizeCSVCell(formatPaymentMode(item.payment_mode, true)),
+      sanitizeCSVCell(formatPaymentMode(item.payment_mode, true, Boolean(item.is_direct_bill))),
       sanitizeCSVCell(Number(item.amount || 0).toFixed(2), true),
       sanitizeCSVCell(
         Number(item.tds || 0) > 0 ? Number(item.tds).toFixed(2) : 'NA',

@@ -161,6 +161,7 @@ export async function checkAndDispatchDueReminders(
             title,
             body,
             url: '/reminders',
+            companyCode: r.company?.code || undefined,
             eventType: 'REMINDER_DUE',
             priority: 'normal',
             actionLabel: 'Open Reminders',

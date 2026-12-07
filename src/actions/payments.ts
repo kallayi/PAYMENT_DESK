@@ -2309,6 +2309,7 @@ export async function settlePaymentBatch(
             title,
             body,
             url: auditUrl,
+            companyCode: activeCompany.code,
             eventType: 'BATCH_SETTLED',
             priority: 'normal',
             actionLabel: 'Audit Batch',
@@ -2554,6 +2555,7 @@ const notifyPreparerBankReleasedSchema = z.object({
 
 async function dispatchRoleAlertNotification(params: {
   companyId: string;
+  companyCode?: string;
   actorId: string;
   eventType: 'BANK_OTP_READY' | 'BANK_OTP_RELEASED';
   targetRole: 'APPROVER' | 'PREPARER';
@@ -2637,6 +2639,7 @@ async function dispatchRoleAlertNotification(params: {
         title: params.title,
         body: params.body,
         url: params.actionUrl,
+        companyCode: params.companyCode,
         eventType: params.eventType,
         priority: params.priority,
         actionLabel: params.actionLabel,
@@ -2748,6 +2751,7 @@ export async function notifyApproverBankBatchReady(input: {
 
   return dispatchRoleAlertNotification({
     companyId: activeCompany.id,
+    companyCode: activeCompany.code,
     actorId: user.id,
     eventType: 'BANK_OTP_READY',
     targetRole: 'APPROVER',
@@ -2807,6 +2811,7 @@ export async function notifyPreparerBankReleased(input?: {
 
   return dispatchRoleAlertNotification({
     companyId: activeCompany.id,
+    companyCode: activeCompany.code,
     actorId: user.id,
     eventType: 'BANK_OTP_RELEASED',
     targetRole: 'PREPARER',
@@ -3016,6 +3021,7 @@ export async function sendManualWorkflowAlert(input: {
         title,
         body,
         url: actionUrl,
+        companyCode: activeCompany.code,
         eventType,
         priority: 'urgent',
         actionLabel,
