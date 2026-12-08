@@ -70,31 +70,6 @@ function getRoleHomePath(role: UserRole, isAdmin: boolean = false): string {
   }
 }
 
-function getRoleLabel(role: UserRole): string {
-  switch (role) {
-    case 'APPROVER':
-      return 'Owner';
-    case 'PREPARER':
-      return 'Preparer';
-    case 'VERIFIER':
-      return 'Verifier';
-    case 'AUDITOR':
-      return 'Auditor';
-    default:
-      return role;
-  }
-}
-
-function RoleChip({ role, className = '' }: { role: UserRole; className?: string }) {
-  return (
-    <span
-      className={`shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 ${className}`}
-    >
-      {getRoleLabel(role)}
-    </span>
-  );
-}
-
 function getNavItems(
   role: UserRole,
   pendingCount: number = 0,
@@ -378,11 +353,8 @@ export function AppShell({
         {/* User Profile & Sign Out Footer */}
         <div className="p-3 border-t border-slate-200/80 bg-slate-50/50">
           <div className="px-2.5 py-1.5 mb-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="text-xs font-bold text-slate-900 truncate">
-                {profile.full_name}
-              </div>
-              <RoleChip role={profile.role} />
+            <div className="text-xs font-bold text-slate-900 truncate">
+              {profile.full_name}
             </div>
             {profile.username && (
               <div className="text-[11px] text-slate-500 truncate mt-0.5">
@@ -445,8 +417,6 @@ export function AppShell({
               allowedCompanies={allowedCompanies}
               activeCompany={activeCompany}
             />
-
-            <RoleChip role={profile.role} className="hidden lg:inline-flex" />
 
             <ThemeToggle />
 
