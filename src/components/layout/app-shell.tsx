@@ -419,7 +419,7 @@ export function AppShell({
         {/* TOP HEADER BAR (Desktop & Mobile) */}
         <header className="sticky top-0 z-20 min-h-14 pt-[env(safe-area-inset-top)] bg-white/95 dark:bg-[#0e0e11]/95 backdrop-blur-sm border-b border-slate-200 px-3 sm:px-6 gap-2 flex items-center justify-between">
           {/* Left: Mobile Logo (Clickable to Role Home) & Title */}
-          <div className="flex items-center gap-2 min-w-0 flex-1">
+          <div className="flex items-center gap-2 min-w-0 shrink-0 sm:flex-1">
             <Link
               href={homePath}
               aria-label="Go to Home Workspace"
@@ -431,7 +431,7 @@ export function AppShell({
                 companyCode={activeCompany?.code}
               />
             </Link>
-            <span className="lg:hidden text-[13px] font-bold text-slate-900 truncate">
+            <span className="hidden sm:inline lg:hidden text-[13px] font-bold text-slate-900 truncate">
               {mobilePageTitle}
             </span>
             <span className="hidden lg:inline text-sm font-bold text-slate-900 truncate">
