@@ -52,7 +52,7 @@ import { createVendor } from '@/actions/vendors';
 import { getSignedFileUrl } from '@/actions/storage';
 import { getBankNameFromIfsc, resolveBankNameFromIfsc } from '@/lib/bank-names';
 import { leanVendorSchema } from '@/lib/validators';
-import { formatHumanDate, formatINR, formatShortDate, getTodayISTDateString } from '@/lib/format';
+import { formatHumanDate, formatINR, formatINRInWords, formatShortDate, getTodayISTDateString } from '@/lib/format';
 import type {
   CompanyBank,
   PaymentMode,
@@ -613,6 +613,7 @@ export function PaymentRequestsWorkspace({
   const subGrossNum = parseFloat(subGrossAmount) || 0;
   const subTdsNum = parseFloat(subTdsAmount) || 0;
   const subNetPayable = Math.max(0, subGrossNum - subTdsNum);
+  const parsedNewAmount = parseFloat(newAmount);
   const selectedBankObj = banks.find((b) => b.id === subBankId) || null;
   const selectedBankBalance = Number(selectedBankObj?.available_balance ?? 0);
   const projectedRemaining = selectedBankBalance - subNetPayable;
@@ -1112,6 +1113,11 @@ export function PaymentRequestsWorkspace({
                   disabled={isCreatingRequest}
                   className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 min-h-[40px] text-sm tabular-nums font-semibold"
                 />
+                {Number.isFinite(parsedNewAmount) && parsedNewAmount > 0 && (
+                  <p className="text-[11px] leading-snug text-brand font-medium mt-1.5 px-2 py-1 rounded-md bg-brand-tint/60 border border-brand/15">
+                    {formatINRInWords(parsedNewAmount)}
+                  </p>
+                )}
               </div>
               <div>
                 <Label htmlFor="req-inv" className="block text-xs font-semibold text-slate-700 mb-1">
@@ -1640,11 +1646,18 @@ export function PaymentRequestsWorkspace({
                 </div>
               </div>
 
-              <div className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between text-xs">
-                <span className="font-semibold text-slate-600">Net Payable to Disburse:</span>
-                <span className="text-sm font-bold text-slate-900 tabular-nums">
-                  {formatINR(subNetPayable)}
-                </span>
+              <div className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-600">Net Payable to Disburse:</span>
+                  <span className="text-sm font-bold text-slate-900 tabular-nums">
+                    {formatINR(subNetPayable)}
+                  </span>
+                </div>
+                {subNetPayable > 0 && (
+                  <p className="text-[11px] leading-snug text-slate-600 dark:text-slate-300 font-medium mt-1.5 pt-1.5 border-t border-slate-200/80">
+                    {formatINRInWords(subNetPayable)}
+                  </p>
+                )}
               </div>
 
               {/* Invoice Ref, Due Date & Purpose */}
