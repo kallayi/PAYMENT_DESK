@@ -17,8 +17,8 @@ export function PaymentDeskLogo({
 }: PaymentDeskLogoProps) {
   const isVinmore = (companyCode || '').trim().toUpperCase() === 'VINMORE';
   const logoSrc = isVinmore
-    ? '/app-logo-mark-vinmore.png'
-    : '/app-logo-mark.png?v=3';
+    ? '/app-logo-mark-vinmore.png?v=4'
+    : '/app-logo-mark.png?v=4';
 
   const frameStyles = {
     sm: 'w-8 h-8',

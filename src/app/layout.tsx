@@ -10,11 +10,11 @@ export const metadata: Metadata = {
   manifest: '/manifest.webmanifest',
   icons: {
     icon: [
-      { url: '/favicon.png?v=3', sizes: '32x32', type: 'image/png' },
-      { url: '/icon-192.png?v=3', sizes: '192x192', type: 'image/png' },
+      { url: '/favicon.png?v=4', sizes: '32x32', type: 'image/png' },
+      { url: '/icon-192.png?v=4', sizes: '192x192', type: 'image/png' },
     ],
-    shortcut: '/favicon.png?v=3',
-    apple: '/apple-touch-icon.png?v=3',
+    shortcut: '/favicon.png?v=4',
+    apple: '/apple-touch-icon.png?v=4',
   },
   appleWebApp: {
     capable: true,

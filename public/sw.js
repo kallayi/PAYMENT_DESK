@@ -1,8 +1,8 @@
-// Payment Desk Lightweight PWA Service Worker (v10 — company-branded push icons)
+// Payment Desk Lightweight PWA Service Worker (v11 — 3D glossy squircle push icons)
 // No aggressive HTML caching (preserves Next.js SSR & auth isolation).
 // Handles Web Push workflow notifications and deep-link navigation.
 
-const CACHE_NAME = 'payment-desk-static-v10';
+const CACHE_NAME = 'payment-desk-static-v11';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -124,8 +124,8 @@ self.addEventListener('push', (event) => {
     String(payload.companyCode || '').toUpperCase().includes('VINMORE') ||
     /\[VINMORE\]/i.test(payload.title || '');
   const icon = isVinmore
-    ? '/notif-icon-vinmore.png?v=1'
-    : '/notif-icon-indfurn.png?v=1';
+    ? '/notif-icon-vinmore.png?v=2'
+    : '/notif-icon-indfurn.png?v=2';
   const badge = isVinmore
     ? '/notif-badge-vinmore.png?v=1'
     : '/notif-badge-indfurn.png?v=1';

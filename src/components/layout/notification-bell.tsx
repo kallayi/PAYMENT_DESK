@@ -903,20 +903,19 @@ export function NotificationBell({
                     className={`w-full text-left px-4 py-3 hover:bg-slate-50 transition-colors flex items-start gap-2.5 cursor-pointer ${!item.is_read ? 'bg-brand-tint/70' : 'bg-white'
                       }`}
                   >
-                    <span className="relative mt-0.5 shrink-0">
-                      <span
-                        style={{ backgroundColor: isVinmoreCompany ? '#0F766E' : '#7F1D1D' }}
-                        className={`w-7 h-7 rounded-lg p-1 flex items-center justify-center shadow-xs transition-opacity ${
+                    <span className="relative mt-0.5 shrink-0 w-7 h-7 flex items-center justify-center">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={
+                          isVinmoreCompany
+                            ? '/app-logo-mark-vinmore.png?v=4'
+                            : '/app-logo-mark.png?v=4'
+                        }
+                        alt={isVinmoreCompany ? 'VINMORE' : 'INDFURN'}
+                        className={`w-7 h-7 object-contain transition-opacity ${
                           item.is_read ? 'opacity-65' : ''
                         }`}
-                      >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={isVinmoreCompany ? '/brand-vinmore-icon.png' : '/brand-indfurn-icon.png'}
-                          alt={isVinmoreCompany ? 'VINMORE' : 'INDFURN'}
-                          className="w-full h-full object-contain"
-                        />
-                      </span>
+                      />
                       {item.event_type === 'REMINDER_DUE' && (
                         <span
                           title="Recurring Reminder"
