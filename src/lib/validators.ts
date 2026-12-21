@@ -4,6 +4,7 @@
 // ==========================================
 
 import { z } from 'zod';
+import { sanitizeInvoiceRef } from '@/lib/format';
 
 export const loginSchema = z.object({
   username: z.string().trim().min(1, 'Username or Email is required').optional(),
@@ -27,7 +28,11 @@ export const createPaymentSchema = z
       .nullable()
       .transform((val) => {
         const trimmed = (val || '').trim();
-        return trimmed.length > 0 ? trimmed : 'NA';
+        if (!trimmed || ['na', 'n/a', 'none', 'nil', '-'].includes(trimmed.toLowerCase())) {
+          return 'NA';
+        }
+        const sanitized = sanitizeInvoiceRef(trimmed);
+        return sanitized.length > 0 ? sanitized : 'NA';
       }),
     purpose: z.string().trim().min(1, 'Purpose is required'),
     payment_type: z.enum(['AGAINST_BILL', 'ON_ACCOUNT']).optional().default('AGAINST_BILL'),

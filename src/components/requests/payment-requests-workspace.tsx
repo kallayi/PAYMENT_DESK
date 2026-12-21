@@ -52,7 +52,14 @@ import { createVendor } from '@/actions/vendors';
 import { getSignedFileUrl } from '@/actions/storage';
 import { getBankNameFromIfsc, resolveBankNameFromIfsc } from '@/lib/bank-names';
 import { leanVendorSchema } from '@/lib/validators';
-import { formatHumanDate, formatINR, formatINRInWords, formatShortDate, getTodayISTDateString } from '@/lib/format';
+import {
+  formatHumanDate,
+  formatINR,
+  formatINRInWords,
+  formatShortDate,
+  getTodayISTDateString,
+  sanitizeInvoiceRef,
+} from '@/lib/format';
 import type {
   CompanyBank,
   PaymentMode,
@@ -268,7 +275,10 @@ export function PaymentRequestsWorkspace({
     setSubMode('NEFT_RTGS');
     setSubGrossAmount(String(req.gross_amount));
     setSubTdsAmount('0');
-    setSubInvoiceRef(req.invoice_ref ? req.invoice_ref.trim() : '');
+    const rawReqInv = (req.invoice_ref || '').trim();
+    const isPlaceholderInv =
+      !rawReqInv || ['na', 'n/a', 'none', 'nil', '-'].includes(rawReqInv.toLowerCase());
+    setSubInvoiceRef(isPlaceholderInv ? '' : sanitizeInvoiceRef(rawReqInv));
     setSubPurpose(req.purpose || '');
     setSubDueDate(req.due_date || getTodayISTDateString());
     setSubRemarks(req.remarks || '');
@@ -1127,13 +1137,13 @@ export function PaymentRequestsWorkspace({
                   id="req-inv"
                   type="text"
                   value={newInvoiceRef}
-                  onChange={(e) => setNewInvoiceRef(e.target.value)}
-                  placeholder="e.g. INV-1042 or NA"
+                  onChange={(e) => setNewInvoiceRef(sanitizeInvoiceRef(e.target.value))}
+                  placeholder="e.g. INV1042 or NA"
                   disabled={isCreatingRequest}
                   className="min-h-[40px] text-sm font-mono"
                 />
                 <p className="text-[10px] text-slate-500 mt-1">
-                  Optional — shown as &ldquo;Remark&rdquo; on Payment Advice slip (uses Purpose if left blank)
+                  Optional — letters &amp; numbers only (no spaces or special characters). Shown as &ldquo;Remark&rdquo; on Payment Advice slip.
                 </p>
               </div>
             </div>
@@ -1670,13 +1680,13 @@ export function PaymentRequestsWorkspace({
                     id="sub-inv"
                     type="text"
                     value={subInvoiceRef}
-                    onChange={(e) => setSubInvoiceRef(e.target.value)}
+                    onChange={(e) => setSubInvoiceRef(sanitizeInvoiceRef(e.target.value))}
                     placeholder="NA"
                     disabled={isSubmittingWorkflow}
                     className="min-h-[40px] text-xs font-mono"
                   />
                   <p className="text-[10px] text-slate-500 mt-1">
-                    Optional — shown as &ldquo;Remark&rdquo; on Payment Advice slip (uses Purpose if left blank)
+                    Optional — letters &amp; numbers only (no spaces or special characters). Shown as &ldquo;Remark&rdquo; on Payment Advice slip.
                   </p>
                 </div>
                 <div className="sm:col-span-2">

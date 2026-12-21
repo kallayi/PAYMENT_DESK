@@ -81,6 +81,16 @@ function cleanOptionalAxisValue(val: string | null | undefined): string {
   return cleaned;
 }
 
+/**
+ * Axis Neo "Invoice Number" rejects spaces, dots, commas, hyphens, slashes, and special characters.
+ * Check optional placeholders first ('NA', 'N/A', '-', etc.), then keep strictly A-Z / 0-9.
+ */
+function cleanAxisInvoiceNumber(val: string | null | undefined): string {
+  const cleaned = cleanOptionalAxisValue(val);
+  if (!cleaned) return '';
+  return cleaned.replace(/[^a-zA-Z0-9]/g, '');
+}
+
 function cleanAxisAccountNumber(val: string | null | undefined): string {
   const noSpaces = String(val || '').replace(/\s+/g, '').trim();
   return cleanOptionalAxisValue(noSpaces);
@@ -254,7 +264,7 @@ async function buildAcrossAllBanksWorkbook(rows: BulkExportRow[]): Promise<Buffe
       cleanOptionalAxisValue(item.beneficiaryName) ||
       cleanOptionalAxisValue(item.partyName);
     const customerRef = buildCustomerRef(item, index, yyyymmdd);
-    const invoiceNumber = cleanOptionalAxisValue(item.invoiceRef) || undefined;
+    const invoiceNumber = cleanAxisInvoiceNumber(item.invoiceRef) || undefined;
 
     const addedRow = sheet.addRow({
       debitAccount,
@@ -294,6 +304,7 @@ async function buildAcrossAllBanksWorkbook(rows: BulkExportRow[]): Promise<Buffe
     enforceTextCell(addedRow, 'beneficiaryAccount', beneficiaryAccount);
     enforceTextCell(addedRow, 'transactionDate', ddmmyyyy);
     enforceTextCell(addedRow, 'customerRef', customerRef);
+    if (invoiceNumber) enforceTextCell(addedRow, 'invoiceNumber', invoiceNumber);
   });
 
   const buffer = await workbook.xlsx.writeBuffer();

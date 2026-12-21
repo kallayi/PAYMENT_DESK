@@ -32,7 +32,13 @@ import { createVendor } from '@/actions/vendors';
 import { getSignedFileUrl } from '@/actions/storage';
 import { getBankNameFromIfsc, resolveBankNameFromIfsc } from '@/lib/bank-names';
 import { leanVendorSchema } from '@/lib/validators';
-import { formatINR, formatINRInWords, getCurrentISTInfo, getTodayISTDateString } from '@/lib/format';
+import {
+  formatINR,
+  formatINRInWords,
+  getCurrentISTInfo,
+  getTodayISTDateString,
+  sanitizeInvoiceRef,
+} from '@/lib/format';
 import { PurposeCombobox } from '@/components/payments/purpose-combobox';
 import { SearchableVendorPicker } from '@/components/vendors/searchable-vendor-picker';
 import { DatePicker } from '@/components/ui/date-picker';
@@ -525,7 +531,10 @@ export function PaymentFormSheet({
       return;
     }
 
-    const cleanRef = invoiceRef.trim() || 'NA';
+    const rawRef = invoiceRef.trim();
+    const isPlaceholderRef =
+      !rawRef || ['na', 'n/a', 'none', 'nil', '-'].includes(rawRef.toLowerCase());
+    const cleanRef = isPlaceholderRef ? 'NA' : sanitizeInvoiceRef(rawRef) || 'NA';
 
     if (!purpose.trim()) {
       toast.error('Please specify a payment purpose.');
@@ -1065,15 +1074,15 @@ export function PaymentFormSheet({
                 type="text"
                 placeholder={
                   selectedMode === 'DIRECT_BILL'
-                    ? 'e.g., Consumer No / Bill No (leave blank for NA)'
-                    : 'e.g., 0282, INV-8841 (leave blank for NA)'
+                    ? 'e.g., Consumer No or Bill No (leave blank for NA)'
+                    : 'e.g., 0282, INV8841 (leave blank for NA)'
                 }
                 value={invoiceRef}
-                onChange={(e) => setInvoiceRef(e.target.value)}
+                onChange={(e) => setInvoiceRef(sanitizeInvoiceRef(e.target.value))}
                 className="w-full min-h-[44px] sm:min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-950 font-medium placeholder:text-slate-500 shadow-sm tabular-nums hover:border-slate-400 outline-none focus:border-[#7F1D1D] focus:ring-2 focus:ring-[#7F1D1D]/15 transition-colors"
               />
               <p className="text-[11px] text-slate-500 mt-1">
-                Optional — shown as &ldquo;Remark&rdquo; on Payment Advice slip (uses Purpose if left blank)
+                Optional — letters &amp; numbers only (no spaces or special characters, required for bank upload). Shown as &ldquo;Remark&rdquo; on Payment Advice slip.
               </p>
 
               {duplicateWarning?.isDuplicate && (

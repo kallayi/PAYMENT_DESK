@@ -31,6 +31,14 @@ export function round2(val: number): number {
 }
 
 /**
+ * Strip spaces and all special characters from Invoice / Reference IDs,
+ * keeping strictly ASCII letters and digits (A-Z, a-z, 0-9) for bank bulk upload compatibility.
+ */
+export function sanitizeInvoiceRef(val: string | null | undefined): string {
+  return String(val || '').replace(/[^a-zA-Z0-9]/g, '');
+}
+
+/**
  * Neutralize spreadsheet formula injection trigger characters (=, +, -, @, \t, \r)
  * on free-text CSV / Excel cells without modifying numeric cells or validated bank codes.
  */
