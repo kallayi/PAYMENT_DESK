@@ -42,6 +42,11 @@ import {
 } from '@/actions/payments';
 import { getSignedFileUrl } from '@/actions/storage';
 import { Button } from '@/components/ui/button';
+import { ActiveFilters, type AppliedFilter } from '@/components/ui/active-filters';
+import { FilterRow, FilterToolbar } from '@/components/ui/filter-toolbar';
+import { FilterSelect } from '@/components/ui/filter-select';
+import { PaymentModeFilterControl, paymentModeLabel } from '@/components/ui/payment-mode-filter';
+import { SearchInput } from '@/components/ui/search-input';
 import {
   Dialog,
   DialogContent,
@@ -58,6 +63,8 @@ import {
   formatShortDate,
   getPaymentActionTimestamp,
   getPaymentPayeeDisplay,
+  matchesPaymentModeFilter,
+  type PaymentModeFilter,
   getTodayISTDateString,
   toISTDateIso,
 } from '@/lib/format';
@@ -65,7 +72,6 @@ import type {
   Company,
   CompanyBank,
   PaymentItem,
-  PaymentMode,
   PaymentPurpose,
   PaymentStatus,
   RecurringReminder,
@@ -160,7 +166,9 @@ export function PaymentsWorkspace({
 
   // Active Tab: Defaults to DRAFT
   const [activeTab, setActiveTab] = React.useState<PreparerTab>('DRAFT');
-  const [modeFilter, setModeFilter] = React.useState<'ALL' | PaymentMode>('ALL');
+  const [modeFilter, setModeFilter] = React.useState<PaymentModeFilter>('ALL');
+  const [searchQuery, setSearchQuery] = React.useState<string>('');
+  const [bankFilter, setBankFilter] = React.useState<string>('ALL');
 
   // Ready-to-Pay Excel Export Selection State
   const [selectedApprovedIds, setSelectedApprovedIds] = React.useState<Set<string>>(new Set());
@@ -732,10 +740,58 @@ export function PaymentsWorkspace({
       )
       : payments.filter((p) => p.status === activeTab);
 
-  const filteredRows =
-    modeFilter === 'ALL'
-      ? tabRows
-      : tabRows.filter((p) => (p.payment_mode || 'NEFT_RTGS') === modeFilter);
+  // Display-only filters: batch export and settlement contents are not affected
+  const searchText = searchQuery.trim().toLowerCase();
+  const filteredRows = tabRows.filter((p) => {
+    if (!matchesPaymentModeFilter(p, modeFilter)) return false;
+    if (bankFilter !== 'ALL' && p.source_bank_id !== bankFilter) return false;
+    if (!searchText) return true;
+    const payee = getPaymentPayeeDisplay(p);
+    return [
+      payee.displayName,
+      payee.beneficiaryName,
+      p.invoice_ref,
+      p.purpose,
+      p.utr_number,
+      p.cheque_number,
+    ].some((value) => (value || '').toLowerCase().includes(searchText));
+  });
+
+  const clearFilters = () => {
+    setSearchQuery('');
+    setBankFilter('ALL');
+    setModeFilter('ALL');
+  };
+
+  const appliedFilters: AppliedFilter[] = [];
+  if (searchQuery) {
+    appliedFilters.push({ key: 'q', label: `Search: ${searchQuery}`, onRemove: () => setSearchQuery('') });
+  }
+  if (bankFilter !== 'ALL') {
+    const bank = banks.find((b) => b.id === bankFilter);
+    appliedFilters.push({
+      key: 'bank',
+      label: `Bank: ${bank?.short_code || bank?.short_name || 'Selected'}`,
+      onRemove: () => setBankFilter('ALL'),
+    });
+  }
+  if (modeFilter !== 'ALL') {
+    appliedFilters.push({
+      key: 'mode',
+      label: `Mode: ${paymentModeLabel(modeFilter)}`,
+      onRemove: () => setModeFilter('ALL'),
+    });
+  }
+
+  const visibleIds = new Set(filteredRows.map((p) => p.id));
+  const hiddenBatchCount =
+    activeTab === 'APPROVED'
+      ? activeBatchItems.filter((p) => !visibleIds.has(p.id)).length
+      : 0;
+  const hiddenBatchNotice =
+    hiddenBatchCount > 0
+      ? `${hiddenBatchCount} of ${activeBatchItems.length} bills in this batch are hidden by filters and are still included.`
+      : null;
 
   // Calculate sum of net payable for visible items
   const totalVisibleNet = filteredRows.reduce(
@@ -850,40 +906,37 @@ export function PaymentsWorkspace({
         })}
       </div>
 
-      {/* MODE FILTER PILLS */}
+      {/* FILTER TOOLBAR */}
       {tabRows.length > 0 && (
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-[11px] font-semibold text-slate-500 mr-1">Mode:</span>
-          {(
-            [
-              { id: 'ALL', label: `All (${tabRows.length})` },
-              {
-                id: 'NEFT_RTGS',
-                label: `NEFT / RTGS (${tabRows.filter((p) => (p.payment_mode || 'NEFT_RTGS') === 'NEFT_RTGS').length})`,
-              },
-              {
-                id: 'IMPS',
-                label: `IMPS (${tabRows.filter((p) => p.payment_mode === 'IMPS').length})`,
-              },
-              {
-                id: 'CHEQUE',
-                label: `Cheque (${tabRows.filter((p) => p.payment_mode === 'CHEQUE').length})`,
-              },
-            ] as const
-          ).map((pill) => (
-            <button
-              key={pill.id}
-              type="button"
-              onClick={() => setModeFilter(pill.id)}
-              className={`min-h-[32px] px-2.5 py-1 rounded-full border text-[11px] font-semibold tabular-nums transition-colors cursor-pointer ${modeFilter === pill.id
-                ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-                }`}
-            >
-              {pill.label}
-            </button>
-          ))}
-        </div>
+        <FilterToolbar>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <SearchInput
+              value={searchQuery}
+              onChange={setSearchQuery}
+              placeholder="Search party, ref, purpose, or UTR..."
+              className="sm:flex-1"
+            />
+            <FilterSelect
+              ariaLabel="Filter by source bank"
+              value={bankFilter}
+              onChange={setBankFilter}
+              options={[
+                { value: 'ALL', label: 'All Banks' },
+                ...activeBanks.map((b) => ({ value: b.id, label: b.short_code || b.short_name || 'Bank' })),
+              ]}
+              className="w-full sm:w-44"
+            />
+          </div>
+          <FilterRow label="Mode:">
+            <PaymentModeFilterControl value={modeFilter} onChange={setModeFilter} items={tabRows} />
+          </FilterRow>
+          <ActiveFilters
+            shown={filteredRows.length}
+            total={tabRows.length}
+            filters={appliedFilters}
+            onClearAll={clearFilters}
+          />
+        </FilterToolbar>
       )}
 
       {/* CONTEXTUAL 1-CLICK NUDGE STRIPS FOR PENDING VERIFICATION & APPROVAL */}
@@ -924,7 +977,9 @@ export function PaymentsWorkspace({
         {filteredRows.length === 0 ? (
           <div className="bg-white rounded-xl border border-slate-200 p-12 text-center">
             <div className="text-sm font-semibold text-slate-900">
-              No entries in &ldquo;{tabs.find((t) => t.id === activeTab)?.label}&rdquo;
+              {appliedFilters.length > 0 && tabRows.length > 0
+                ? 'No entries match your filters'
+                : <>No entries in &ldquo;{tabs.find((t) => t.id === activeTab)?.label}&rdquo;</>}
             </div>
             <p className="text-xs text-slate-500 mt-1">
               Payment items matching this lifecycle state will appear here.
@@ -1065,6 +1120,11 @@ export function PaymentsWorkspace({
 
                 {/* Step 1 Primary (Export Excel) -> Step 2 Secondary (Enter UTRs) */}
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {hiddenBatchNotice && (
+                    <p role="status" className="w-full text-xs font-semibold text-amber-800">
+                      {hiddenBatchNotice}
+                    </p>
+                  )}
                   <button
                     type="button"
                     disabled={activeBatchItems.length === 0}
@@ -1678,7 +1738,10 @@ export function PaymentsWorkspace({
 
       {/* STICKY MOBILE BATCH ACTION BAR */}
       {activeTab === 'APPROVED' && selectedApprovedIds.size > 0 && (
-        <div className="md:hidden sticky bottom-3 z-20 mx-auto max-w-md rounded-xl border border-slate-200 bg-white/95 backdrop-blur px-3.5 py-2.5 shadow-lg flex items-center justify-between gap-2">
+        <div className="md:hidden sticky bottom-3 z-20 mx-auto max-w-md rounded-xl border border-slate-200 bg-white/95 backdrop-blur px-3.5 py-2.5 shadow-lg flex flex-wrap items-center justify-between gap-2">
+          {hiddenBatchNotice && (
+            <p className="w-full text-[11px] font-semibold text-amber-800">{hiddenBatchNotice}</p>
+          )}
           <div className="min-w-0">
             <p className="text-xs font-bold text-slate-900">
               {selectedApprovedIds.size} selected

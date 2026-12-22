@@ -44,6 +44,18 @@ const config: Config = {
         input: "hsl(var(--input))",
         ring: "hsl(var(--ring))",
       },
+      // `brand` follows the active company. Fills use --brand; text, borders and
+      // rings use --brand-accent, which is lighter in dark mode.
+      backgroundColor: {
+        brand: {
+          DEFAULT: "rgb(var(--brand-rgb) / <alpha-value>)",
+          hover: "rgb(var(--brand-hover-rgb) / <alpha-value>)",
+          tint: "color-mix(in srgb, var(--brand-tint) calc(<alpha-value> * 100%), transparent)",
+        },
+      },
+      textColor: { brand: "rgb(var(--brand-accent-rgb) / <alpha-value>)" },
+      borderColor: { brand: "rgb(var(--brand-accent-rgb) / <alpha-value>)" },
+      ringColor: { brand: "rgb(var(--brand-accent-rgb) / <alpha-value>)" },
       borderRadius: {
         lg: "var(--radius)",
         md: "calc(var(--radius) - 2px)",

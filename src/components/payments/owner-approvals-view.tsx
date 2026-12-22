@@ -11,12 +11,10 @@ import {
   Building2,
   ChevronRight,
   Landmark,
-  Search,
   CheckCircle2,
   XCircle,
   ShieldAlert,
   ArrowRight,
-  Filter,
   DollarSign,
   FileCheck2,
   BellRing,
@@ -35,6 +33,12 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { FilterChip } from '@/components/ui/filter-chip';
+import { ActiveFilters, type AppliedFilter } from '@/components/ui/active-filters';
+import { FilterRow, FilterToolbar } from '@/components/ui/filter-toolbar';
+import { FilterSelect } from '@/components/ui/filter-select';
+import { PaymentModeFilterControl, paymentModeLabel } from '@/components/ui/payment-mode-filter';
+import { SearchInput } from '@/components/ui/search-input';
 import {
   ownerApprovePayment,
   ownerHoldPayment,
@@ -44,11 +48,17 @@ import {
   notifyPreparerBankReleased,
 } from '@/actions/payments';
 import { getSignedFileUrl } from '@/actions/storage';
-import { formatHumanDate, formatINR, formatShortDate, getPaymentPayeeDisplay } from '@/lib/format';
+import {
+  formatHumanDate,
+  formatINR,
+  formatShortDate,
+  getPaymentPayeeDisplay,
+  matchesPaymentModeFilter,
+  type PaymentModeFilter,
+} from '@/lib/format';
 import type {
   CompanyBank,
   PaymentItem,
-  PaymentMode,
   UserRole,
   VendorAccountRequest,
 } from '@/types/database';
@@ -99,11 +109,12 @@ export function OwnerApprovalsView({
   const [searchQuery, setSearchQuery] = React.useState<string>('');
   const [showOverdueOnly, setShowOverdueOnly] = React.useState<boolean>(false);
   const [selectedBankFilter, setSelectedBankFilter] = React.useState<string>('ALL');
-  const [selectedModeFilter, setSelectedModeFilter] = React.useState<'ALL' | PaymentMode>('ALL');
+  const [selectedModeFilter, setSelectedModeFilter] = React.useState<PaymentModeFilter>('ALL');
 
   // Multi-select & Bank OTP alert state
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(new Set());
   const [isBulkApproving, setIsBulkApproving] = React.useState<boolean>(false);
+  const [isHiddenConfirmOpen, setIsHiddenConfirmOpen] = React.useState<boolean>(false);
   const [isNotifyingAccounts, setIsNotifyingAccounts] = React.useState<boolean>(false);
 
   // Dialog & Drawer States
@@ -348,12 +359,7 @@ export function OwnerApprovalsView({
       }
       return true;
     })
-    .filter((p) => {
-      if (selectedModeFilter !== 'ALL') {
-        return (p.payment_mode || 'NEFT_RTGS') === selectedModeFilter;
-      }
-      return true;
-    })
+    .filter((p) => matchesPaymentModeFilter(p, selectedModeFilter))
     .filter((p) => {
       if (!searchQuery.trim()) return true;
       const q = searchQuery.toLowerCase();
@@ -376,13 +382,49 @@ export function OwnerApprovalsView({
     });
   };
 
+  const allVisibleSelected =
+    visibleItems.length > 0 && visibleItems.every((p) => selectedIds.has(p.id));
+
   const handleSelectAll = () => {
-    if (selectedIds.size === visibleItems.length) {
+    if (allVisibleSelected) {
       setSelectedIds(new Set());
     } else {
       setSelectedIds(new Set(visibleItems.map((p) => p.id)));
     }
   };
+
+  // Selected bills that the current filters hide are still approved, so say so
+  const visibleIdSet = new Set(visibleItems.map((p) => p.id));
+  const hiddenSelectedCount = selectedItemsList.filter((p) => !visibleIdSet.has(p.id)).length;
+
+  const clearFilters = () => {
+    setSearchQuery('');
+    setShowOverdueOnly(false);
+    setSelectedBankFilter('ALL');
+    setSelectedModeFilter('ALL');
+  };
+
+  const appliedFilters: AppliedFilter[] = [];
+  if (searchQuery) {
+    appliedFilters.push({ key: 'q', label: `Search: ${searchQuery}`, onRemove: () => setSearchQuery('') });
+  }
+  if (showOverdueOnly) {
+    appliedFilters.push({ key: 'overdue', label: 'Overdue only', onRemove: () => setShowOverdueOnly(false) });
+  }
+  if (selectedBankFilter !== 'ALL') {
+    appliedFilters.push({
+      key: 'bank',
+      label: `Bank: ${scopedBankCode || 'Selected'}`,
+      onRemove: () => setSelectedBankFilter('ALL'),
+    });
+  }
+  if (selectedModeFilter !== 'ALL') {
+    appliedFilters.push({
+      key: 'mode',
+      label: `Mode: ${paymentModeLabel(selectedModeFilter)}`,
+      onRemove: () => setSelectedModeFilter('ALL'),
+    });
+  }
 
   // Handler: Bulk Approve (Optimistic UI)
   const handleBulkApprove = async () => {
@@ -1055,74 +1097,48 @@ export function OwnerApprovalsView({
       )}
 
       {/* SEARCH & FILTERS BAR */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
-        <div className="flex items-center gap-2 flex-wrap">
+      <FilterToolbar>
+        <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder="Search party, ref, or purpose..." />
+        <FilterRow>
           {/* Select All Checkbox for Bulk Actions */}
           {(activeTab === 'PENDING_APPROVAL' || activeTab === 'PENDING_VERIFICATION') && (
-            <label className="min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 cursor-pointer hover:bg-slate-50">
+            <label className="pd-chip">
               <input
                 type="checkbox"
-                checked={visibleItems.length > 0 && selectedIds.size === visibleItems.length}
+                checked={allVisibleSelected}
                 onChange={handleSelectAll}
                 className="w-4 h-4 rounded text-brand focus:ring-brand border-slate-300"
               />
               <span>Select All ({visibleItems.length})</span>
             </label>
           )}
-
-          {/* Overdue filter */}
-          <button
-            type="button"
+          <FilterChip
+            active={showOverdueOnly}
+            tone="danger"
             onClick={() => setShowOverdueOnly(!showOverdueOnly)}
-            className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer ${showOverdueOnly
-                ? 'bg-rose-600 text-white shadow-sm'
-                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-              }`}
           >
-            <AlertTriangle className="w-3.5 h-3.5" />
-            <span>Overdue Only</span>
-          </button>
-
-          {/* Bank Filter Dropdown */}
-          <select
+            Overdue Only
+          </FilterChip>
+          <FilterSelect
+            ariaLabel="Filter by source bank"
             value={selectedBankFilter}
-            onChange={(e) => setSelectedBankFilter(e.target.value)}
-            className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 outline-none focus:border-brand max-w-full"
-          >
-            <option value="ALL">All Banks</option>
-            {banks.filter((b) => b.is_active).map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.short_code || b.short_name}
-              </option>
-            ))}
-          </select>
-
-          {/* Mode Filter Dropdown */}
-          <select
-            aria-label="Filter by disbursement mode"
-            value={selectedModeFilter}
-            onChange={(e) => setSelectedModeFilter(e.target.value as 'ALL' | PaymentMode)}
-            className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 outline-none focus:border-brand max-w-full"
-          >
-            <option value="ALL">All Modes</option>
-            <option value="NEFT_RTGS">NEFT / RTGS</option>
-            <option value="IMPS">IMPS</option>
-            <option value="CHEQUE">Cheque</option>
-          </select>
-        </div>
-
-        {/* Instant Search */}
-        <div className="relative w-full sm:w-64">
-          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search party, ref, or purpose..."
-            className="w-full min-h-[38px] pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:ring-1 focus:ring-brand focus:border-brand"
+            onChange={setSelectedBankFilter}
+            options={[
+              { value: 'ALL', label: 'All Banks' },
+              ...activeBanks.map((b) => ({ value: b.id, label: b.short_code || b.short_name || 'Bank' })),
+            ]}
           />
-        </div>
-      </div>
+        </FilterRow>
+        <FilterRow label="Mode:">
+          <PaymentModeFilterControl value={selectedModeFilter} onChange={setSelectedModeFilter} items={currentTabItems} />
+        </FilterRow>
+        <ActiveFilters
+          shown={visibleItems.length}
+          total={currentTabItems.length}
+          filters={appliedFilters}
+          onClearAll={clearFilters}
+        />
+      </FilterToolbar>
 
       {/* ITEMS LIST */}
       {visibleItems.length === 0 ? (
@@ -1168,6 +1184,14 @@ export function OwnerApprovalsView({
       {/* STICKY BOTTOM BULK APPROVE BAR */}
       {selectedIds.size > 0 && (
         <div className="fixed bottom-16 lg:bottom-0 left-0 right-0 lg:left-60 z-30 bg-white/95 backdrop-blur-sm border-t border-slate-200 px-3 py-3 sm:px-6 shadow-[0_-4px_16px_rgba(15,23,42,0.08)] animate-in slide-in-from-bottom-5">
+          {hiddenSelectedCount > 0 && (
+            <p role="status" className="max-w-7xl mx-auto mb-2 text-xs font-semibold text-amber-800">
+              {hiddenSelectedCount} selected {hiddenSelectedCount === 1 ? 'bill is' : 'bills are'} hidden by filters.{' '}
+              <button type="button" onClick={clearFilters} className="underline cursor-pointer">
+                Show all
+              </button>
+            </p>
+          )}
           <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
             <div className="flex items-center justify-between sm:justify-start gap-x-4 gap-y-1 flex-wrap">
               <div>
@@ -1206,7 +1230,9 @@ export function OwnerApprovalsView({
               </Button>
               <Button
                 size="sm"
-                onClick={handleBulkApprove}
+                onClick={() =>
+                  hiddenSelectedCount > 0 ? setIsHiddenConfirmOpen(true) : handleBulkApprove()
+                }
                 disabled={isBulkApproving}
                 className="min-h-[40px] flex-[2] sm:flex-initial bg-emerald-700 hover:bg-emerald-800 text-white font-semibold shadow-sm text-xs"
               >
@@ -1228,6 +1254,33 @@ export function OwnerApprovalsView({
       )}
         </>
       )}
+
+      {/* CONFIRM BULK APPROVE WHEN FILTERS HIDE SELECTED BILLS */}
+      <Dialog open={isHiddenConfirmOpen} onOpenChange={setIsHiddenConfirmOpen}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Approve hidden bills too?</DialogTitle>
+            <DialogDescription>
+              You selected {selectedIds.size} bills ({formatINR(selectedBatchTotal)}). {hiddenSelectedCount} of them{' '}
+              {hiddenSelectedCount === 1 ? 'is' : 'are'} hidden by the current filters.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setIsHiddenConfirmOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="approve"
+              onClick={() => {
+                setIsHiddenConfirmOpen(false);
+                handleBulkApprove();
+              }}
+            >
+              Approve all {selectedIds.size}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* REJECT MODAL */}
       <Dialog

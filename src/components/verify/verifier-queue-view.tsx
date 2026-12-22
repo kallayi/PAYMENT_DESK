@@ -8,7 +8,6 @@ import {
   Paperclip,
   ExternalLink,
   Loader2,
-  Search,
   AlertTriangle,
   Building2,
   CreditCard,
@@ -21,6 +20,12 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { ActiveFilters, type AppliedFilter } from '@/components/ui/active-filters';
+import { FilterChip } from '@/components/ui/filter-chip';
+import { FilterRow, FilterToolbar } from '@/components/ui/filter-toolbar';
+import { FilterSelect } from '@/components/ui/filter-select';
+import { PaymentModeFilterControl, paymentModeLabel } from '@/components/ui/payment-mode-filter';
+import { SearchInput } from '@/components/ui/search-input';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -39,6 +44,8 @@ import {
   formatINRInWords,
   formatShortDate,
   getPaymentPayeeDisplay,
+  matchesPaymentModeFilter,
+  type PaymentModeFilter,
 } from '@/lib/format';
 import { BankBadge, PaymentModeBadge } from '@/components/payments/payment-status-badge';
 import { PaymentUrlSync, usePaymentHighlight } from '@/components/layout/payment-url-sync';
@@ -46,7 +53,6 @@ import { VendorApprovalsPanel } from '@/components/vendors/vendor-approvals-pane
 import type {
   PaymentItem,
   CompanyBank,
-  PaymentMode,
   UserRole,
   VendorAccountRequest,
 } from '@/types/database';
@@ -92,7 +98,8 @@ export function VerifierQueueView({
   const [activeSection, setActiveSection] = React.useState<VerifySection>('PAYMENTS');
   const [searchQuery, setSearchQuery] = React.useState<string>('');
   const [showOverdueOnly, setShowOverdueOnly] = React.useState<boolean>(false);
-  const [modeFilter, setModeFilter] = React.useState<'ALL' | PaymentMode>('ALL');
+  const [modeFilter, setModeFilter] = React.useState<PaymentModeFilter>('ALL');
+  const [bankFilter, setBankFilter] = React.useState<string>('ALL');
   const [showBankSplit, setShowBankSplit] = React.useState<boolean>(false);
 
   // Action states
@@ -237,12 +244,8 @@ export function VerifierQueueView({
       if (showOverdueOnly) return isOverdue(p.due_date);
       return true;
     })
-    .filter((p) => {
-      if (modeFilter !== 'ALL') {
-        return (p.payment_mode || 'NEFT_RTGS') === modeFilter;
-      }
-      return true;
-    })
+    .filter((p) => matchesPaymentModeFilter(p, modeFilter))
+    .filter((p) => bankFilter === 'ALL' || p.source_bank_id === bankFilter)
     .filter((p) => {
       if (!searchQuery.trim()) return true;
       const q = searchQuery.toLowerCase();
@@ -253,6 +256,36 @@ export function VerifierQueueView({
       const acc = (p.vendor?.account_number || '').toLowerCase();
       return party.includes(q) || ref.includes(q) || purpose.includes(q) || acc.includes(q);
     });
+
+  const clearFilters = () => {
+    setSearchQuery('');
+    setShowOverdueOnly(false);
+    setModeFilter('ALL');
+    setBankFilter('ALL');
+  };
+
+  const appliedFilters: AppliedFilter[] = [];
+  if (searchQuery) {
+    appliedFilters.push({ key: 'q', label: `Search: ${searchQuery}`, onRemove: () => setSearchQuery('') });
+  }
+  if (showOverdueOnly) {
+    appliedFilters.push({ key: 'overdue', label: 'Overdue only', onRemove: () => setShowOverdueOnly(false) });
+  }
+  if (bankFilter !== 'ALL') {
+    const bank = banks.find((b) => b.id === bankFilter);
+    appliedFilters.push({
+      key: 'bank',
+      label: `Bank: ${bank?.short_code || bank?.short_name || 'Selected'}`,
+      onRemove: () => setBankFilter('ALL'),
+    });
+  }
+  if (modeFilter !== 'ALL') {
+    appliedFilters.push({
+      key: 'mode',
+      label: `Mode: ${paymentModeLabel(modeFilter)}`,
+      onRemove: () => setModeFilter('ALL'),
+    });
+  }
 
   return (
     <div className="space-y-6">
@@ -492,64 +525,48 @@ export function VerifierQueueView({
           </div>
 
           {/* Filters & Search */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowOverdueOnly(false)}
-                className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${!showOverdueOnly
-                  ? 'bg-slate-900 text-white shadow-sm'
-                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-                  }`}
-              >
-                All Pending ({totalItems})
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowOverdueOnly(true)}
-                className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer ${showOverdueOnly
-                  ? 'bg-rose-600 text-white shadow-sm'
-                  : 'bg-white border border-slate-200 text-rose-700 hover:bg-rose-50'
-                  }`}
-              >
-                <AlertTriangle className="w-3.5 h-3.5" />
-                <span>Overdue Only ({overdueCount})</span>
-              </button>
-              <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200">
-                {(
-                  [
-                    { id: 'ALL', label: 'All' },
-                    { id: 'NEFT_RTGS', label: 'NEFT / RTGS' },
-                    { id: 'IMPS', label: 'IMPS' },
-                    { id: 'CHEQUE', label: 'Cheque' },
-                  ] as const
-                ).map((pill) => (
-                  <button
-                    key={pill.id}
-                    type="button"
-                    onClick={() => setModeFilter(pill.id)}
-                    className={`min-h-[34px] px-2.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${modeFilter === pill.id
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                  >
-                    {pill.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="relative w-full sm:w-72">
-              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
+          <FilterToolbar>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <SearchInput
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={setSearchQuery}
                 placeholder="Search party, invoice ref, or account..."
-                className="w-full min-h-[38px] pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:ring-1 focus:ring-brand focus:border-brand"
+                className="sm:flex-1"
+              />
+              <FilterSelect
+                ariaLabel="Filter by source bank"
+                value={bankFilter}
+                onChange={setBankFilter}
+                options={[
+                  { value: 'ALL', label: 'All Banks' },
+                  ...banks.map((b) => ({ value: b.id, label: b.short_code || b.short_name || 'Bank' })),
+                ]}
+                className="w-full sm:w-44"
               />
             </div>
-          </div>
+            <FilterRow>
+              <FilterChip active={!showOverdueOnly} count={totalItems} onClick={() => setShowOverdueOnly(false)}>
+                All Pending
+              </FilterChip>
+              <FilterChip
+                active={showOverdueOnly}
+                tone="danger"
+                count={overdueCount}
+                onClick={() => setShowOverdueOnly(true)}
+              >
+                Overdue Only
+              </FilterChip>
+            </FilterRow>
+            <FilterRow label="Mode:">
+              <PaymentModeFilterControl value={modeFilter} onChange={setModeFilter} items={payments} />
+            </FilterRow>
+            <ActiveFilters
+              shown={filtered.length}
+              total={totalItems}
+              filters={appliedFilters}
+              onClearAll={clearFilters}
+            />
+          </FilterToolbar>
 
           {/* Verification Queue List / Table */}
           {filtered.length === 0 ? (
@@ -563,7 +580,7 @@ export function VerifierQueueView({
               <p className="text-xs text-slate-500 mt-1">
                 {totalItems === 0
                   ? 'All submitted payments have been verified and forwarded to the Approver.'
-                  : 'Try clearing your search query or switching off the overdue filter.'}
+                  : 'Try removing a filter or use Clear all.'}
               </p>
             </div>
           ) : (

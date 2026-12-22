@@ -8,12 +8,21 @@ import {
   Check,
   Clock,
   PauseCircle,
-  Search,
-  X,
 } from 'lucide-react';
-import { formatINR, formatShortDate, getPaymentPayeeDisplay } from '@/lib/format';
+import {
+  formatINR,
+  formatShortDate,
+  getPaymentPayeeDisplay,
+  matchesPaymentModeFilter,
+  type PaymentModeFilter,
+} from '@/lib/format';
+import { ActiveFilters, type AppliedFilter } from '@/components/ui/active-filters';
+import { FilterChip } from '@/components/ui/filter-chip';
+import { FilterRow, FilterToolbar } from '@/components/ui/filter-toolbar';
+import { PaymentModeFilterControl, paymentModeLabel } from '@/components/ui/payment-mode-filter';
+import { SearchInput } from '@/components/ui/search-input';
 import { PaymentModeBadge } from '@/components/payments/payment-status-badge';
-import type { PaymentItem, PaymentMode, PaymentStatus, UserRole } from '@/types/database';
+import type { PaymentItem, PaymentStatus, UserRole } from '@/types/database';
 
 interface LiveWorkflowTrackerProps {
   initialPayments: PaymentItem[];
@@ -269,7 +278,7 @@ export function LiveWorkflowTracker({
     initialPayments.filter((p) => ACTIVE_STAGE_SET.has(p.status))
   );
   const [stageFilter, setStageFilter] = React.useState<TrackerStageFilter>('ALL');
-  const [modeFilter, setModeFilter] = React.useState<'ALL' | PaymentMode>('ALL');
+  const [modeFilter, setModeFilter] = React.useState<PaymentModeFilter>('ALL');
   const [searchQuery, setSearchQuery] = React.useState<string>('');
   const [nowMs, setNowMs] = React.useState<number | null>(null);
 
@@ -308,7 +317,7 @@ export function LiveWorkflowTracker({
     const q = searchQuery.trim().toLowerCase();
     return payments
       .filter((p) => (stageFilter === 'ALL' ? true : p.status === stageFilter))
-      .filter((p) => (modeFilter === 'ALL' ? true : (p.payment_mode || 'NEFT_RTGS') === modeFilter))
+      .filter((p) => matchesPaymentModeFilter(p, modeFilter))
       .filter((p) => {
         if (!q) return true;
         const party = getPaymentPayeeDisplay(p).displayName.toLowerCase();
@@ -322,6 +331,31 @@ export function LiveWorkflowTracker({
     () => visiblePayments.reduce((sum, p) => sum + Number(p.net_payable || 0), 0),
     [visiblePayments]
   );
+
+  const clearFilters = () => {
+    setStageFilter('ALL');
+    setModeFilter('ALL');
+    setSearchQuery('');
+  };
+
+  const appliedFilters: AppliedFilter[] = [];
+  if (searchQuery) {
+    appliedFilters.push({ key: 'q', label: `Search: ${searchQuery}`, onRemove: () => setSearchQuery('') });
+  }
+  if (stageFilter !== 'ALL') {
+    appliedFilters.push({
+      key: 'stage',
+      label: `Stage: ${stageSummary.find((s) => s.id === stageFilter)?.label}`,
+      onRemove: () => setStageFilter('ALL'),
+    });
+  }
+  if (modeFilter !== 'ALL') {
+    appliedFilters.push({
+      key: 'mode',
+      label: `Mode: ${paymentModeLabel(modeFilter)}`,
+      onRemove: () => setModeFilter('ALL'),
+    });
+  }
 
   return (
     <div className="w-full max-w-7xl mx-auto space-y-4 sm:space-y-5">
@@ -344,87 +378,26 @@ export function LiveWorkflowTracker({
       </div>
 
       {/* Stage Summary Filter Chips */}
-      <div className="flex items-center gap-2 overflow-x-auto sm:flex-wrap pb-1 -mx-3 px-3 sm:mx-0 sm:px-0">
-        {stageSummary.map((chip) => {
-          const isSelected = stageFilter === chip.id;
-          return (
-            <button
-              key={chip.id}
-              type="button"
-              onClick={() => setStageFilter(chip.id)}
-              className={`min-h-[38px] px-3 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap inline-flex items-center gap-2 transition-colors cursor-pointer shrink-0 ${isSelected
-                ? 'bg-brand text-white border-brand shadow-sm'
-                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300'
-                }`}
-            >
-              <span>{chip.label}</span>
-              <span
-                className={`tabular-nums text-[11px] px-1.5 py-0.2 rounded-full font-bold ${isSelected
-                  ? 'bg-white/20 text-white'
-                  : 'bg-slate-100 text-slate-700'
-                  }`}
-              >
-                {chip.count}
-              </span>
-              <span
-                className={`tabular-nums text-[11px] font-medium ${isSelected ? 'text-white/90' : 'text-slate-500'
-                  }`}
-              >
-                {formatINR(chip.total)}
-              </span>
-            </button>
-          );
-        })}
+      <div className="flex items-center gap-2 overflow-x-auto scrollbar-none sm:flex-wrap pb-1 -mx-3 px-3 sm:mx-0 sm:px-0">
+        {stageSummary.map((chip) => (
+          <FilterChip
+            key={chip.id}
+            active={stageFilter === chip.id}
+            count={chip.count}
+            onClick={() => setStageFilter(chip.id)}
+            className="shrink-0"
+          >
+            {chip.label} · {formatINR(chip.total)}
+          </FilterChip>
+        ))}
       </div>
 
       {/* Search & Live View Summary Strip */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
-          <div className="relative w-full sm:w-72">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search party name, invoice ref, or purpose..."
-              className="w-full min-h-[38px] pl-8 pr-8 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-brand focus:border-brand"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="Clear search"
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-
-          <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200 self-start sm:self-auto">
-            {(
-              [
-                { id: 'ALL', label: 'All' },
-                { id: 'NEFT_RTGS', label: 'NEFT / RTGS' },
-                { id: 'IMPS', label: 'IMPS' },
-                { id: 'CHEQUE', label: 'Cheque' },
-              ] as const
-            ).map((pill) => (
-              <button
-                key={pill.id}
-                type="button"
-                onClick={() => setModeFilter(pill.id)}
-                className={`min-h-[32px] px-2.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${modeFilter === pill.id
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-                  }`}
-              >
-                {pill.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
+      <FilterToolbar>
+        <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder="Search party name, invoice ref, or purpose..." />
+        <FilterRow label="Mode:">
+          <PaymentModeFilterControl value={modeFilter} onChange={setModeFilter} />
+        </FilterRow>
         <div className="flex items-center justify-between sm:justify-end gap-3 text-xs text-slate-600 px-1">
           <span>
             Showing{' '}
@@ -437,7 +410,13 @@ export function LiveWorkflowTracker({
             <strong className="text-slate-900">{formatINR(totalVisibleAmount)}</strong>
           </span>
         </div>
-      </div>
+        <ActiveFilters
+          shown={visiblePayments.length}
+          total={payments.length}
+          filters={appliedFilters}
+          onClearAll={clearFilters}
+        />
+      </FilterToolbar>
 
       {/* Active Workflow Cards */}
       {visiblePayments.length === 0 ? (

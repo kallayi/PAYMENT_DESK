@@ -11,7 +11,6 @@ import {
   Edit2,
   Trash2,
   Loader2,
-  Search,
   Building2,
   AlertCircle,
   IndianRupee,
@@ -19,6 +18,10 @@ import {
   Clock,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { ActiveFilters, type AppliedFilter } from '@/components/ui/active-filters';
+import { FilterToolbar } from '@/components/ui/filter-toolbar';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SearchInput } from '@/components/ui/search-input';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -234,6 +237,23 @@ export function RemindersView({
       return titleMatch || vendorMatch || remarksMatch;
     });
 
+  const clearFilters = () => {
+    setFilterTab('ALL');
+    setSearchQuery('');
+  };
+
+  const appliedFilters: AppliedFilter[] = [];
+  if (searchQuery) {
+    appliedFilters.push({ key: 'q', label: `Search: ${searchQuery}`, onRemove: () => setSearchQuery('') });
+  }
+  if (filterTab !== 'ALL') {
+    appliedFilters.push({
+      key: 'status',
+      label: filterTab === 'PENDING' ? 'Pending' : 'Done',
+      onRemove: () => setFilterTab('ALL'),
+    });
+  }
+
   return (
     <div className="space-y-4 sm:space-y-6">
       {/* Header */}
@@ -313,51 +333,27 @@ export function RemindersView({
       </div>
 
       {/* Filters & Search */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="grid grid-cols-3 sm:flex items-center gap-1 p-1 bg-slate-100 rounded-lg w-full sm:w-fit">
-          <button
-            type="button"
-            onClick={() => setFilterTab('ALL')}
-            className={`min-h-[36px] px-2.5 sm:px-3 py-1 rounded-md text-xs font-semibold transition-colors truncate ${filterTab === 'ALL'
-              ? 'bg-white text-slate-900 shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
-              }`}
-          >
-            All ({totalItems})
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilterTab('PENDING')}
-            className={`min-h-[36px] px-2.5 sm:px-3 py-1 rounded-md text-xs font-semibold transition-colors truncate ${filterTab === 'PENDING'
-              ? 'bg-white text-amber-700 shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
-              }`}
-          >
-            Pending ({pendingItems.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilterTab('DONE')}
-            className={`min-h-[36px] px-2.5 sm:px-3 py-1 rounded-md text-xs font-semibold transition-colors truncate ${filterTab === 'DONE'
-              ? 'bg-white text-emerald-700 shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
-              }`}
-          >
-            Done ({completedItems.length})
-          </button>
-        </div>
-
-        <div className="relative w-full sm:w-64">
-          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
+      <FilterToolbar>
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+          <SegmentedControl
+            ariaLabel="Filter by completion"
+            value={filterTab}
+            onChange={setFilterTab}
+            options={[
+              { value: 'ALL', label: 'All', count: totalItems },
+              { value: 'PENDING', label: 'Pending', count: pendingItems.length },
+              { value: 'DONE', label: 'Done', count: completedItems.length },
+            ]}
+          />
+          <SearchInput
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={setSearchQuery}
             placeholder="Search reminders or vendor..."
-            className="w-full min-h-[38px] pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-950 font-medium placeholder:text-slate-500 shadow-sm hover:border-slate-400 focus:outline-none focus:border-[#7F1D1D] focus:ring-2 focus:ring-[#7F1D1D]/15 transition-colors"
+            className="sm:flex-1"
           />
         </div>
-      </div>
+        <ActiveFilters shown={filtered.length} total={totalItems} filters={appliedFilters} onClearAll={clearFilters} />
+      </FilterToolbar>
 
       {/* Checklist View */}
       {filtered.length === 0 ? (

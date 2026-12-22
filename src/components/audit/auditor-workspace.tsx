@@ -4,7 +4,6 @@ import * as React from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   ShieldCheck,
-  Search,
   Calendar,
   ExternalLink,
   Loader2,
@@ -14,7 +13,6 @@ import {
   Receipt,
   CreditCard,
   AlertCircle,
-  FilterX,
   Eye,
   Layers,
   Flag,
@@ -23,6 +21,11 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { ActiveFilters, type AppliedFilter } from '@/components/ui/active-filters';
+import { FilterChip } from '@/components/ui/filter-chip';
+import { FilterRow, FilterToolbar } from '@/components/ui/filter-toolbar';
+import { FilterSelect } from '@/components/ui/filter-select';
+import { SearchInput } from '@/components/ui/search-input';
 import {
   Sheet,
   SheetContent,
@@ -689,8 +692,9 @@ export function AuditorWorkspace({
     }
   };
 
-  const hasFilters =
-    Boolean(searchQuery) || bankFilter !== 'ALL' || datePreset !== 'ALL_TIME';
+  const tabCount = payments.filter((p) =>
+    activeTab === 'UNAUDITED' ? !p.audited_at : activeTab === 'AUDITED' ? Boolean(p.audited_at) : true
+  ).length;
 
   const resetFilters = () => {
     setSearchQuery('');
@@ -699,6 +703,37 @@ export function AuditorWorkspace({
     setDateFrom('');
     setDateTo('');
   };
+
+  const DATE_PRESET_LABELS: Array<{ id: DatePreset; label: string }> = [
+    { id: 'ALL_TIME', label: 'All Time' },
+    { id: 'LAST_7_DAYS', label: 'Last 7 Days' },
+    { id: 'THIS_MONTH', label: 'This Month' },
+    { id: 'CUSTOM', label: 'Custom' },
+  ];
+
+  const appliedFilters: AppliedFilter[] = [];
+  if (searchQuery) {
+    appliedFilters.push({ key: 'q', label: `Search: ${searchQuery}`, onRemove: () => setSearchQuery('') });
+  }
+  if (bankFilter !== 'ALL') {
+    const bank = banks.find((b) => b.id === bankFilter);
+    appliedFilters.push({
+      key: 'bank',
+      label: `Bank: ${bank?.short_code || bank?.short_name || 'Selected'}`,
+      onRemove: () => setBankFilter('ALL'),
+    });
+  }
+  if (datePreset !== 'ALL_TIME') {
+    appliedFilters.push({
+      key: 'date',
+      label: `Paid: ${DATE_PRESET_LABELS.find((d) => d.id === datePreset)?.label}`,
+      onRemove: () => {
+        setDatePreset('ALL_TIME');
+        setDateFrom('');
+        setDateTo('');
+      },
+    });
+  }
 
   return (
     <div className="w-full max-w-7xl mx-auto space-y-5 pb-12">
@@ -812,101 +847,64 @@ export function AuditorWorkspace({
       </div>
 
       {/* FILTERS BAR */}
-      <div className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-          {/* Vendor / UTR / Cheque Search */}
-          <div className="sm:col-span-5 relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search party, beneficiary, invoice #, or UTR / Cheque..."
-              className="w-full min-h-[38px] pl-9 pr-3 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white text-xs text-slate-900 outline-none focus:border-brand"
-            />
-          </div>
-
-          {/* Bank Filter */}
-          <div className="sm:col-span-3">
-            <select
-              value={bankFilter}
-              onChange={(e) => setBankFilter(e.target.value)}
-              className="w-full min-h-[38px] px-3 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 outline-none focus:border-brand"
-            >
-              <option value="ALL">All Source Banks</option>
-              {banks.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.bank_name || b.full_name} ({b.short_code || b.short_name})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Date Presets */}
-          <div className="sm:col-span-4 flex items-center gap-1.5 flex-wrap">
-            {(
-              [
-                { id: 'ALL_TIME', label: 'All Time' },
-                { id: 'LAST_7_DAYS', label: 'Last 7 Days' },
-                { id: 'THIS_MONTH', label: 'This Month' },
-                { id: 'CUSTOM', label: 'Custom' },
-              ] as Array<{ id: DatePreset; label: string }>
-            ).map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => setDatePreset(preset.id)}
-                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors ${datePreset === preset.id
-                  ? 'bg-slate-900 text-white'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                  }`}
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
+      <FilterToolbar>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <SearchInput
+            value={searchQuery}
+            onChange={setSearchQuery}
+            placeholder="Search party, beneficiary, invoice #, or UTR / Cheque..."
+            className="sm:flex-1"
+          />
+          <FilterSelect
+            ariaLabel="Filter by source bank"
+            value={bankFilter}
+            onChange={setBankFilter}
+            options={[
+              { value: 'ALL', label: 'All Source Banks' },
+              ...banks.map((b) => ({
+                value: b.id,
+                label: `${b.bank_name || b.full_name} (${b.short_code || b.short_name})`,
+              })),
+            ]}
+            className="w-full sm:w-64"
+          />
         </div>
+
+        <FilterRow label="Paid:">
+          {DATE_PRESET_LABELS.map((preset) => (
+            <FilterChip key={preset.id} active={datePreset === preset.id} onClick={() => setDatePreset(preset.id)}>
+              {preset.label}
+            </FilterChip>
+          ))}
+        </FilterRow>
 
         {/* Custom Date Range Inputs */}
         {datePreset === 'CUSTOM' && (
-          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 text-xs">
-            <Calendar className="w-3.5 h-3.5 text-slate-400" />
-            <span className="text-slate-500 font-medium">Paid Date:</span>
+          <FilterRow
+            label={
+              <>
+                <Calendar className="w-3.5 h-3.5" />
+                Paid Date:
+              </>
+            }
+          >
             <div className="w-[155px]">
-              <DatePicker
-                value={dateFrom}
-                onChange={setDateFrom}
-                placeholder="From date"
-                size="sm"
-                allowClear
-              />
+              <DatePicker value={dateFrom} onChange={setDateFrom} placeholder="From date" size="sm" allowClear />
             </div>
-            <span className="text-slate-400">to</span>
+            <span className="pd-label">to</span>
             <div className="w-[155px]">
-              <DatePicker
-                value={dateTo}
-                onChange={setDateTo}
-                placeholder="To date"
-                size="sm"
-                allowClear
-              />
+              <DatePicker value={dateTo} onChange={setDateTo} placeholder="To date" size="sm" allowClear />
             </div>
-          </div>
+          </FilterRow>
         )}
 
-        {hasFilters && (
-          <div className="flex justify-end pt-1">
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="text-xs font-medium text-slate-500 hover:text-slate-900 inline-flex items-center gap-1"
-            >
-              <FilterX className="w-3.5 h-3.5" />
-              <span>Reset Filters</span>
-            </button>
-          </div>
-        )}
-      </div>
+        <ActiveFilters
+          shown={filteredRows.length}
+          total={tabCount}
+          filters={appliedFilters}
+          onClearAll={resetFilters}
+        />
+      </FilterToolbar>
 
       {/* DAY BATCH AUDIT CARDS (COMBINED BANK PDF COMPARE) */}
       {filteredBatches.length > 0 && (

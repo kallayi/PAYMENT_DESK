@@ -12,7 +12,6 @@ import {
   Eye,
   ChevronDown,
   ChevronRight,
-  FilterX,
   ShieldCheck,
   Clock,
   MessageCircle,
@@ -30,6 +29,11 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DatePicker } from '@/components/ui/date-picker';
+import { ActiveFilters, type AppliedFilter } from '@/components/ui/active-filters';
+import { FilterChip, type FilterTone } from '@/components/ui/filter-chip';
+import { FilterRow, FilterToolbar } from '@/components/ui/filter-toolbar';
+import { PaymentModeFilterControl, paymentModeLabel } from '@/components/ui/payment-mode-filter';
+import { SearchInput } from '@/components/ui/search-input';
 import { PaymentStatusBadge } from '@/components/payments/payment-status-badge';
 import { PaymentDetailDrawer } from '@/components/payments/payment-detail-drawer';
 import { PaymentAcknowledgementModal } from '@/components/payments/payment-acknowledgement-modal';
@@ -44,6 +48,8 @@ import {
   getCurrentISTInfo,
   getPaymentActionTimestamp,
   getPaymentPayeeDisplay,
+  matchesPaymentModeFilter,
+  type PaymentModeFilter,
 } from '@/lib/format';
 import { generatePaymentsCSV, downloadCSV } from '@/lib/csv';
 import { toast } from 'sonner';
@@ -62,7 +68,6 @@ interface HistoryViewProps {
 }
 
 type PrimaryViewTab = 'PAID' | 'REJECTED';
-type ModeFilter = 'ALL' | 'NEFT_RTGS' | 'IMPS' | 'CHEQUE';
 type ReceiptFilter = 'ALL' | 'SENT' | 'PENDING';
 
 const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -167,7 +172,8 @@ function SearchableVendorFilter({
       <button
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
-        className="w-full min-h-[38px] px-3 rounded-lg border border-slate-200 bg-white hover:border-slate-300 text-xs font-medium text-slate-700 flex items-center justify-between gap-2 transition-colors outline-none focus:border-brand cursor-pointer"
+        data-active={selectedVendorId !== 'ALL'}
+        className="pd-control w-full px-3 flex items-center justify-between gap-2 cursor-pointer"
       >
         <span className="inline-flex items-center gap-1.5 min-w-0">
           <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -214,7 +220,7 @@ function SearchableVendorFilter({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search vendor..."
-                className="w-full h-8 pl-8 pr-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-900 outline-none focus:border-brand"
+                className="w-full h-8 pl-8 pr-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-900 outline-none focus:border-slate-400"
               />
             </div>
           </div>
@@ -228,12 +234,12 @@ function SearchableVendorFilter({
                 setIsOpen(false);
               }}
               className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 cursor-pointer ${selectedVendorId === 'ALL'
-                ? 'bg-brand-tint text-brand font-semibold'
+                ? 'bg-slate-100 text-slate-900 font-semibold'
                 : 'text-slate-700 hover:bg-slate-50'
                 }`}
             >
               <span>All Vendors</span>
-              {selectedVendorId === 'ALL' && <Check className="w-3.5 h-3.5 text-brand" />}
+              {selectedVendorId === 'ALL' && <Check className="w-3.5 h-3.5 text-slate-900" />}
             </button>
 
             {filtered.length === 0 ? (
@@ -254,12 +260,12 @@ function SearchableVendorFilter({
                       setIsOpen(false);
                     }}
                     className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 cursor-pointer ${isSelected
-                      ? 'bg-brand-tint text-brand font-semibold'
+                      ? 'bg-slate-100 text-slate-900 font-semibold'
                       : 'text-slate-800 hover:bg-slate-50'
                       }`}
                   >
                     <span className="truncate">{name}</span>
-                    {isSelected && <Check className="w-3.5 h-3.5 text-brand shrink-0" />}
+                    {isSelected && <Check className="w-3.5 h-3.5 text-slate-900 shrink-0" />}
                   </button>
                 );
               })
@@ -343,7 +349,7 @@ export function HistoryView({
   const [searchQuery, setSearchQuery] = React.useState<string>('');
   const [vendorFilter, setVendorFilter] = React.useState<string>('ALL');
   const [bankFilter, setBankFilter] = React.useState<string>('ALL');
-  const [modeFilter, setModeFilter] = React.useState<ModeFilter>('ALL');
+  const [modeFilter, setModeFilter] = React.useState<PaymentModeFilter>('ALL');
   const [receiptFilter, setReceiptFilter] = React.useState<ReceiptFilter>('ALL');
   const [dateFrom, setDateFrom] = React.useState<string>('');
   const [dateTo, setDateTo] = React.useState<string>('');
@@ -441,10 +447,7 @@ export function HistoryView({
         return false;
       }
 
-      if (modeFilter !== 'ALL') {
-        const pMode = p.payment_mode || 'NEFT_RTGS';
-        if (pMode !== modeFilter) return false;
-      }
+      if (!matchesPaymentModeFilter(p, modeFilter)) return false;
 
       if (!q) return true;
 
@@ -565,11 +568,16 @@ export function HistoryView({
     let impsCount = 0;
     let chequeTotal = 0;
     let chequeCount = 0;
+    let directTotal = 0;
+    let directCount = 0;
 
     for (const p of filteredPayments) {
       const amt = Number(p.net_payable || 0);
       totalAmount += amt;
-      if (p.payment_mode === 'CHEQUE') {
+      if (p.is_direct_bill) {
+        directTotal += amt;
+        directCount += 1;
+      } else if (p.payment_mode === 'CHEQUE') {
         chequeTotal += amt;
         chequeCount += 1;
       } else if (p.payment_mode === 'IMPS') {
@@ -616,6 +624,8 @@ export function HistoryView({
       impsCount,
       chequeTotal,
       chequeCount,
+      directTotal,
+      directCount,
       bankChips,
     };
   }, [filteredPayments, tabFilteredWithoutBank, banks]);
@@ -639,6 +649,58 @@ export function HistoryView({
     setDateFrom('');
     setDateTo('');
   };
+
+  // Records in the current view and period, before the other filters narrow them
+  const periodCount = (viewTab === 'PAID' ? paidPayments : rejectedPayments).filter((p) => {
+    if (isDateRangeActive || viewTab !== 'PAID' || selectedMonth === 'ALL') return true;
+    return getEffectiveLedgerDateIST(p).startsWith(selectedMonth);
+  }).length;
+
+  const appliedFilters: AppliedFilter[] = [];
+  if (searchQuery) {
+    appliedFilters.push({ key: 'q', label: `Search: ${searchQuery}`, onRemove: () => setSearchQuery('') });
+  }
+  if (viewTab === 'PAID' && receiptFilter !== 'ALL') {
+    appliedFilters.push({
+      key: 'receipt',
+      label: receiptFilter === 'SENT' ? 'Receipt Sent' : 'Receipt Pending',
+      onRemove: () => setReceiptFilter('ALL'),
+    });
+  }
+  if (vendorFilter !== 'ALL') {
+    const vendor = filterVendorsList.find((v) => v.id === vendorFilter);
+    appliedFilters.push({
+      key: 'vendor',
+      label: `Vendor: ${vendor?.party_name || vendor?.name || 'Selected'}`,
+      onRemove: () => setVendorFilter('ALL'),
+    });
+  }
+  if (modeFilter !== 'ALL') {
+    appliedFilters.push({
+      key: 'mode',
+      label: `Mode: ${paymentModeLabel(modeFilter)}`,
+      onRemove: () => setModeFilter('ALL'),
+    });
+  }
+  if (bankFilter !== 'ALL') {
+    const bank = banks.find((b) => b.id === bankFilter);
+    appliedFilters.push({
+      key: 'bank',
+      label: `Bank: ${bank?.short_code || bank?.short_name || 'Selected'}`,
+      onRemove: () => setBankFilter('ALL'),
+    });
+  }
+  if (dateFrom) {
+    appliedFilters.push({ key: 'from', label: `From: ${formatHumanDate(dateFrom)}`, onRemove: () => setDateFrom('') });
+  }
+  if (dateTo) {
+    appliedFilters.push({ key: 'to', label: `To: ${formatHumanDate(dateTo)}`, onRemove: () => setDateTo('') });
+  }
+
+  // The /print page cannot filter Direct Bills, which are stored as NEFT/RTGS
+  const printBlocked = modeFilter === 'DIRECT_BILL';
+  const printIncludesDirectBills =
+    modeFilter === 'NEFT_RTGS' && paidPayments.some((p) => p.is_direct_bill);
 
   const handleReceiptSentLocal = React.useCallback(
     (paymentId: string, sentAt: string | null) => {
@@ -808,6 +870,7 @@ export function HistoryView({
           <Button
             type="button"
             onClick={handlePrintSettledHistory}
+            disabled={printBlocked}
             title="Prints ONLY approved + settled (UTR/Cheque recorded) + Receipt-Sent payments matching current period & filters"
             className="flex-1 sm:flex-initial min-h-[40px] px-3.5 bg-brand hover:bg-brand-hover text-white text-xs font-semibold shadow-sm cursor-pointer inline-flex items-center justify-center gap-1.5"
           >
@@ -818,6 +881,14 @@ export function HistoryView({
           </Button>
         </div>
       </div>
+
+      {(printBlocked || printIncludesDirectBills) && (
+        <p role="status" className="pd-label">
+          {printBlocked
+            ? 'Print Settled is off: the printout cannot filter by Direct Bill. Choose another mode to print.'
+            : 'Note: the NEFT / RTGS printout also includes Direct Bills.'}
+        </p>
+      )}
 
       {/* 1. Primary View Switch: Paid / Settled vs Rejected */}
       <div className="flex items-center justify-between gap-2 flex-wrap border-b border-slate-200/80 pb-2">
@@ -863,64 +934,31 @@ export function HistoryView({
           </button>
         </div>
 
-        {hasActiveFilters && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={handleClearFilters}
-            className="h-8 text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 px-2.5 cursor-pointer"
-          >
-            <FilterX className="w-3.5 h-3.5 mr-1" />
-            Clear Filters
-          </Button>
-        )}
       </div>
 
       {/* 2. Interactive Month Selector Bar (Paid Ledger) */}
       {viewTab === 'PAID' && (
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 -mx-3 px-3 sm:mx-0 sm:px-0">
-          <button
-            type="button"
+        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-1 -mx-3 px-3 sm:mx-0 sm:px-0">
+          <FilterChip
+            active={!isDateRangeActive && selectedMonth === 'ALL'}
+            count={paidPayments.length}
             onClick={() => handleSelectMonthPill('ALL')}
-            className={`min-h-[36px] px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1.5 border transition-colors cursor-pointer shrink-0 ${!isDateRangeActive && selectedMonth === 'ALL'
-              ? 'bg-brand border-brand text-white shadow-sm'
-              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-              }`}
+            className="shrink-0"
           >
-            <span>All Months</span>
-            <span
-              className={`tabular-nums text-[10px] px-1.5 py-0.5 rounded-full ${!isDateRangeActive && selectedMonth === 'ALL'
-                ? 'bg-white/20 text-white'
-                : 'bg-slate-100 text-slate-600'
-                }`}
-            >
-              {paidPayments.length}
-            </span>
-          </button>
+            All Months
+          </FilterChip>
 
-          {availablePaidMonths.map((m) => {
-            const isActive = !isDateRangeActive && selectedMonth === m.key;
-            return (
-              <button
-                key={m.key}
-                type="button"
-                onClick={() => handleSelectMonthPill(m.key)}
-                className={`min-h-[36px] px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1.5 border transition-colors cursor-pointer shrink-0 ${isActive
-                  ? 'bg-brand border-brand text-white shadow-sm'
-                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                  }`}
-              >
-                <span>{m.label}</span>
-                <span
-                  className={`tabular-nums text-[10px] px-1.5 py-0.5 rounded-full ${isActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
-                    }`}
-                >
-                  {m.count}
-                </span>
-              </button>
-            );
-          })}
+          {availablePaidMonths.map((m) => (
+            <FilterChip
+              key={m.key}
+              active={!isDateRangeActive && selectedMonth === m.key}
+              count={m.count}
+              onClick={() => handleSelectMonthPill(m.key)}
+              className="shrink-0"
+            >
+              {m.label}
+            </FilterChip>
+          ))}
 
           {isDateRangeActive && (
             <span className="px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold whitespace-nowrap shrink-0">
@@ -930,9 +968,105 @@ export function HistoryView({
         </div>
       )}
 
-      {/* 3. Compact Monthly Summary Strip (Updates Live with Active Month & Filters) */}
+      {/* 3. Filter Toolbar */}
+      <FilterToolbar>
+        {viewTab === 'PAID' && (
+          <FilterRow label="Receipt:">
+            {(
+              [
+                { id: 'ALL', label: 'All Paid', tone: 'neutral', count: receiptCounts.sent + receiptCounts.pending },
+                { id: 'SENT', label: 'Receipt Sent', tone: 'success', count: receiptCounts.sent },
+                { id: 'PENDING', label: 'Receipt Pending', tone: 'warning', count: receiptCounts.pending },
+              ] as Array<{ id: ReceiptFilter; label: string; tone: FilterTone; count: number }>
+            ).map((chip) => (
+              <FilterChip
+                key={chip.id}
+                active={receiptFilter === chip.id}
+                tone={chip.tone}
+                count={chip.count}
+                onClick={() => setReceiptFilter(chip.id)}
+                className="flex-1 sm:flex-initial"
+              >
+                {chip.label}
+              </FilterChip>
+            ))}
+          </FilterRow>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+          <SearchInput
+            value={searchQuery}
+            onChange={setSearchQuery}
+            placeholder="Search party, UTR / Cheque ref, invoice #, or purpose..."
+            className="sm:col-span-8"
+          />
+          <div className="sm:col-span-4">
+            <SearchableVendorFilter
+              vendors={filterVendorsList}
+              selectedVendorId={vendorFilter}
+              onChange={setVendorFilter}
+            />
+          </div>
+        </div>
+
+        <FilterRow label="Mode:">
+          <PaymentModeFilterControl value={modeFilter} onChange={setModeFilter} />
+        </FilterRow>
+
+        {viewTab === 'PAID' && summaryMetrics.bankChips.length > 0 && (
+          <FilterRow
+            label={
+              <>
+                <Landmark className="w-3.5 h-3.5" />
+                By Bank:
+              </>
+            }
+          >
+            {summaryMetrics.bankChips.map((chip) => (
+              <FilterChip
+                key={chip.bankId}
+                active={bankFilter === chip.bankId}
+                count={chip.count}
+                onClick={() =>
+                  setBankFilter((prev) => (prev === chip.bankId ? 'ALL' : chip.bankId))
+                }
+              >
+                {chip.shortLabel} · {formatINR(chip.total)}
+              </FilterChip>
+            ))}
+          </FilterRow>
+        )}
+
+        <FilterRow
+          label={
+            <>
+              <Calendar className="w-3.5 h-3.5" />
+              Date Range:
+            </>
+          }
+        >
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <div className="flex-1 sm:w-[160px] min-w-0">
+              <DatePicker value={dateFrom} onChange={setDateFrom} placeholder="From date" title="From Date" size="sm" allowClear />
+            </div>
+            <span className="pd-label">to</span>
+            <div className="flex-1 sm:w-[160px] min-w-0">
+              <DatePicker value={dateTo} onChange={setDateTo} placeholder="To date" title="To Date" size="sm" allowClear />
+            </div>
+          </div>
+        </FilterRow>
+
+        <ActiveFilters
+          shown={filteredPayments.length}
+          total={periodCount}
+          filters={appliedFilters}
+          onClearAll={handleClearFilters}
+        />
+      </FilterToolbar>
+
+      {/* 4. Compact Monthly Summary Strip (Updates Live with Active Month & Filters) */}
       {viewTab === 'PAID' && (
-        <div className="bg-white rounded-xl border border-slate-200 p-3.5 sm:p-4 shadow-sm space-y-3">
+        <div className="bg-white rounded-xl border border-slate-200 p-3.5 sm:p-4 shadow-sm">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div className="flex items-baseline gap-3 flex-wrap">
               <div>
@@ -975,189 +1109,20 @@ export function HistoryView({
                 </span>
                 <span className="text-[11px] text-slate-500">({summaryMetrics.chequeCount})</span>
               </div>
+              {summaryMetrics.directCount > 0 && (
+                <div className="px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 flex items-center gap-2">
+                  <span className="text-slate-500 font-medium">Direct Bill:</span>
+                  <span className="font-bold text-slate-900">
+                    {formatINR(summaryMetrics.directTotal)}
+                  </span>
+                  <span className="text-[11px] text-slate-500">({summaryMetrics.directCount})</span>
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Bank-Wise Breakdown Chips (Clickable to Filter Bank!) */}
-          {summaryMetrics.bankChips.length > 0 && (
-            <div className="flex items-center gap-1.5 flex-wrap pt-2.5 border-t border-slate-100">
-              <span className="text-[11px] font-semibold text-slate-500 inline-flex items-center gap-1 mr-1 shrink-0">
-                <Landmark className="w-3.5 h-3.5 text-slate-400" />
-                <span>By Bank:</span>
-              </span>
-              {summaryMetrics.bankChips.map((chip) => {
-                const isPicked = bankFilter === chip.bankId;
-                return (
-                  <button
-                    key={chip.bankId}
-                    type="button"
-                    onClick={() =>
-                      setBankFilter((prev) => (prev === chip.bankId ? 'ALL' : chip.bankId))
-                    }
-                    className={`px-2.5 py-1 rounded-lg border text-xs font-semibold tabular-nums inline-flex items-center gap-1.5 transition-all cursor-pointer ${isPicked
-                      ? 'border-brand bg-brand text-white shadow-sm'
-                      : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
-                      }`}
-                  >
-                    <span>{chip.shortLabel}</span>
-                    <span className="opacity-60">·</span>
-                    <span>{formatINR(chip.total)}</span>
-                    <span
-                      className={`text-[10px] px-1 rounded ${isPicked ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-600'
-                        }`}
-                    >
-                      {chip.count}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
         </div>
       )}
-
-      {/* 4. Clean Filter Bar (Search + Vendor Dropdown + DatePicker + Mode Filter) */}
-      <div className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-          {/* Instant Search */}
-          <div className="sm:col-span-5 relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search party, UTR / Cheque ref, invoice #, or purpose..."
-              className="w-full min-h-[38px] pl-9 pr-8 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-brand transition-colors"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-
-          {/* Searchable Vendor Filter */}
-          <div className="sm:col-span-4">
-            <SearchableVendorFilter
-              vendors={filterVendorsList}
-              selectedVendorId={vendorFilter}
-              onChange={setVendorFilter}
-            />
-          </div>
-
-          {/* Payment Mode Segmented Filter */}
-          <div className="sm:col-span-3">
-            <div className="grid grid-cols-4 p-0.5 rounded-lg bg-slate-100 border border-slate-200 min-h-[38px]">
-              {(
-                [
-                  { id: 'ALL', label: 'All' },
-                  { id: 'NEFT_RTGS', label: 'NEFT' },
-                  { id: 'IMPS', label: 'IMPS' },
-                  { id: 'CHEQUE', label: 'Cheque' },
-                ] as Array<{ id: ModeFilter; label: string }>
-              ).map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setModeFilter(m.id)}
-                  className={`rounded-md text-[11px] font-semibold transition-all cursor-pointer ${modeFilter === m.id
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* Specific Date / Date Range (<DatePicker />) + Receipt Status Pills */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-slate-100 text-xs">
-          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-            <span className="text-slate-500 font-medium inline-flex items-center gap-1 shrink-0">
-              <Calendar className="w-3.5 h-3.5 text-slate-400" />
-              <span>Date Range:</span>
-            </span>
-            <div className="grid grid-cols-1 xs:grid-cols-[1fr_auto_1fr] items-center gap-1.5 w-full sm:w-auto">
-              <div className="sm:w-[160px]">
-                <DatePicker
-                  value={dateFrom}
-                  onChange={setDateFrom}
-                  placeholder="From date"
-                  title="From Date"
-                  size="sm"
-                  allowClear
-                />
-              </div>
-              <span className="text-slate-400 text-center">to</span>
-              <div className="sm:w-[160px]">
-                <DatePicker
-                  value={dateTo}
-                  onChange={setDateTo}
-                  placeholder="To date"
-                  title="To Date"
-                  size="sm"
-                  allowClear
-                />
-              </div>
-            </div>
-          </div>
-
-          {viewTab === 'PAID' && (
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {(
-                [
-                  {
-                    id: 'ALL',
-                    label: `All Paid (${receiptCounts.sent + receiptCounts.pending})`,
-                    activeClass: 'bg-slate-900 text-white border-slate-900',
-                  },
-                  {
-                    id: 'SENT',
-                    label: `Receipt Sent (${receiptCounts.sent})`,
-                    activeClass: 'bg-emerald-700 text-white border-emerald-700',
-                  },
-                  {
-                    id: 'PENDING',
-                    label: `Receipt Pending (${receiptCounts.pending})`,
-                    activeClass: 'bg-amber-600 text-white border-amber-600',
-                  },
-                ] as Array<{ id: ReceiptFilter; label: string; activeClass: string }>
-              ).map((pill) => (
-                <button
-                  key={pill.id}
-                  type="button"
-                  onClick={() => setReceiptFilter(pill.id)}
-                  className={`min-h-[34px] px-2.5 py-1 rounded-full border text-[11px] font-semibold tabular-nums transition-colors cursor-pointer ${receiptFilter === pill.id
-                    ? pill.activeClass
-                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
-                    }`}
-                >
-                  {pill.label}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {hasActiveFilters && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={handleClearFilters}
-              className="h-8 text-xs text-slate-500 hover:text-slate-900 hover:bg-slate-100 px-2 cursor-pointer"
-            >
-              <FilterX className="w-3.5 h-3.5 mr-1" />
-              Reset Filters
-            </Button>
-          )}
-        </div>
-      </div>
 
       {/* 5. Month-Grouped Ledger Sections */}
       {groupedMonths.length === 0 ? (
@@ -1418,7 +1383,7 @@ export function HistoryView({
                                           e.stopPropagation();
                                           setAdvicePayment(p);
                                         }}
-                                        className="h-8 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 shadow-sm transition-colors cursor-pointer"
+                                        className="h-8 px-2.5 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold inline-flex items-center gap-1 shadow-sm transition-colors cursor-pointer"
                                         title="Open Payment Acknowledgement Slip & WhatsApp"
                                       >
                                         <MessageCircle className="w-3.5 h-3.5" />
@@ -1613,7 +1578,7 @@ export function HistoryView({
                                       e.stopPropagation();
                                       setAdvicePayment(p);
                                     }}
-                                    className="min-h-[34px] px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 shadow-sm cursor-pointer"
+                                    className="min-h-[34px] px-2.5 py-1 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold inline-flex items-center gap-1 shadow-sm cursor-pointer"
                                   >
                                     <MessageCircle className="w-3.5 h-3.5" />
                                     <span>Payment Advice</span>

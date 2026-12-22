@@ -57,6 +57,9 @@
     --status-success: #047857;
     --status-warning: #B45309;
     --status-danger: #BE123C;
+    --brand-rgb: 127 29 29;
+    --brand-hover-rgb: 153 27 27;
+    --brand-accent-rgb: 127 29 29;
   }
 
   [data-company="INDFURN"] {
@@ -68,6 +71,9 @@
     --brand-tint: #FEF2F2;
     --brand-accent: #7F1D1D;
     --brand-ring: rgba(127, 29, 29, 0.25);
+    --brand-rgb: 127 29 29;
+    --brand-hover-rgb: 153 27 27;
+    --brand-accent-rgb: 127 29 29;
   }
 
   [data-company="VINMORE"] {
@@ -79,6 +85,9 @@
     --brand-tint: #F0FDFA;
     --brand-accent: #0F766E;
     --brand-ring: rgba(15, 118, 110, 0.25);
+    --brand-rgb: 15 118 110;
+    --brand-hover-rgb: 17 94 89;
+    --brand-accent-rgb: 15 118 110;
   }
 
   .dark {
@@ -124,6 +133,25 @@
     --status-success: #34D399;
     --status-warning: #FBBF24;
     --status-danger: #FB7185;
+    --brand-rgb: 153 27 27;
+    --brand-hover-rgb: 185 28 28;
+    --brand-accent-rgb: 239 68 68;
+  }
+
+  /* INDFURN dark: the AppShell wrapper's light [data-company] rule must not win in dark mode */
+  html.dark[data-company="INDFURN"],
+  html.dark [data-company="INDFURN"] {
+    --primary: 0 70% 35%;
+    --ring: 0 74% 42%;
+    --brand: #991B1B;
+    --brand-primary: #991B1B;
+    --brand-primary-hover: #B91C1C;
+    --brand-tint: rgba(153, 27, 27, 0.14);
+    --brand-accent: #EF4444;
+    --brand-ring: rgba(239, 68, 68, 0.30);
+    --brand-rgb: 153 27 27;
+    --brand-hover-rgb: 185 28 28;
+    --brand-accent-rgb: 239 68 68;
   }
 
   html.dark[data-company="VINMORE"],
@@ -136,6 +164,9 @@
     --brand-tint: rgba(13, 148, 136, 0.15);
     --brand-accent: #2DD4BF;
     --brand-ring: rgba(45, 212, 191, 0.30);
+    --brand-rgb: 15 118 110;
+    --brand-hover-rgb: 13 148 136;
+    --brand-accent-rgb: 45 212 191;
   }
 }
 
@@ -214,6 +245,319 @@
 
 [data-company="VINMORE"] .bg-brand\/5:not(.keep-light):not(.keep-light *) {
   background-color: var(--brand-tint);
+}
+
+/* ---------------------------------------------------------------------------
+   Filter controls (src/components/ui). Themed with their own variables so the
+   dark palette remaps of bg-white / slate utilities below do not apply.
+--------------------------------------------------------------------------- */
+:root {
+  --pd-surface: #FFFFFF;
+  --pd-border: rgba(226, 232, 240, 0.9);
+  --pd-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --pd-chip-bg: #FFFFFF;
+  --pd-chip-border: rgba(203, 213, 225, 0.9);
+  --pd-chip-border-hover: #94A3B8;
+  --pd-chip-text: #334155;
+  --pd-chip-hover: #F8FAFC;
+  --pd-muted: #475569;
+  --pd-icon: #64748B;
+  --pd-on-bg: #0F172A;
+  --pd-on-text: #FFFFFF;
+  --pd-track: #F1F5F9;
+  --pd-thumb: #FFFFFF;
+  --pd-thumb-text: #020617;
+  --pd-thumb-ring: rgba(15, 23, 42, 0.05);
+  --pd-tint: #F1F5F9;
+  --pd-tag-bg: #F1F5F9;
+  --pd-tag-border: rgba(203, 213, 225, 0.8);
+  --pd-tag-text: #1E293B;
+  --pd-focus: #475569;
+  --pd-focus-border: #94A3B8;
+  --pd-focus-ring: rgba(15, 23, 42, 0.1);
+  --pd-success-bg: #ECFDF5;
+  --pd-success-text: #065F46;
+  --pd-success-border: rgba(16, 185, 129, 0.6);
+  --pd-success-ring: rgba(16, 185, 129, 0.2);
+  --pd-warning-bg: #FFFBEB;
+  --pd-warning-text: #78350F;
+  --pd-warning-border: rgba(245, 158, 11, 0.65);
+  --pd-warning-ring: rgba(245, 158, 11, 0.2);
+  --pd-danger-bg: #FFF1F2;
+  --pd-danger-text: #9F1239;
+  --pd-danger-border: rgba(244, 63, 94, 0.6);
+  --pd-danger-ring: rgba(244, 63, 94, 0.2);
+}
+
+html.dark {
+  --pd-surface: #111115;
+  --pd-border: rgba(255, 255, 255, 0.08);
+  --pd-shadow: none;
+  --pd-chip-bg: #18181E;
+  --pd-chip-border: rgba(255, 255, 255, 0.1);
+  --pd-chip-border-hover: rgba(255, 255, 255, 0.18);
+  --pd-chip-text: #D4D4D8;
+  --pd-chip-hover: #1F1F27;
+  --pd-muted: #A1A1AA;
+  --pd-icon: #A1A1AA;
+  --pd-on-bg: #F4F4F5;
+  --pd-on-text: #09090B;
+  --pd-track: #0B0B0E;
+  --pd-thumb: #23232B;
+  --pd-thumb-text: #FFFFFF;
+  --pd-thumb-ring: rgba(255, 255, 255, 0.1);
+  --pd-tint: #23232B;
+  --pd-tag-bg: rgba(255, 255, 255, 0.07);
+  --pd-tag-border: rgba(255, 255, 255, 0.12);
+  --pd-tag-text: #E4E4E7;
+  --pd-focus: #A1A1AA;
+  --pd-focus-border: #71717A;
+  --pd-focus-ring: rgba(255, 255, 255, 0.1);
+  --pd-success-bg: rgba(16, 185, 129, 0.15);
+  --pd-success-text: #6EE7B7;
+  --pd-success-border: rgba(52, 211, 153, 0.4);
+  --pd-success-ring: transparent;
+  --pd-warning-bg: rgba(245, 158, 11, 0.15);
+  --pd-warning-text: #FCD34D;
+  --pd-warning-border: rgba(251, 191, 36, 0.4);
+  --pd-warning-ring: transparent;
+  --pd-danger-bg: rgba(244, 63, 94, 0.15);
+  --pd-danger-text: #FDA4AF;
+  --pd-danger-border: rgba(251, 113, 133, 0.4);
+  --pd-danger-ring: transparent;
+}
+
+@layer components {
+  .pd-toolbar {
+    background: var(--pd-surface);
+    border: 1px solid var(--pd-border);
+    border-radius: 0.75rem;
+    padding: 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    box-shadow: var(--pd-shadow);
+  }
+
+  .pd-label {
+    color: var(--pd-muted);
+    font-size: 0.75rem;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+
+  .pd-chip,
+  .pd-control {
+    height: 2.25rem;
+    border: 1px solid var(--pd-chip-border);
+    border-radius: 0.5rem;
+    background: var(--pd-chip-bg);
+    color: var(--pd-chip-text);
+    font-size: 0.75rem;
+    font-weight: 500;
+  }
+
+  .pd-chip {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    height: 2rem;
+    padding: 0 0.75rem;
+    border-radius: 9999px;
+    white-space: nowrap;
+    cursor: pointer;
+    font-variant-numeric: tabular-nums;
+    touch-action: manipulation;
+    transition: background-color 150ms, border-color 150ms;
+  }
+
+  @media (min-width: 640px) {
+    .pd-chip { height: 2.25rem; }
+  }
+
+  .pd-chip:hover {
+    background: var(--pd-chip-hover);
+    border-color: var(--pd-chip-border-hover);
+  }
+
+  .pd-dot {
+    width: 0.375rem;
+    height: 0.375rem;
+    flex-shrink: 0;
+    border-radius: 9999px;
+  }
+  .pd-chip[data-tone='success'] .pd-dot { background: #10B981; }
+  .pd-chip[data-tone='warning'] .pd-dot { background: #F59E0B; }
+  .pd-chip[data-tone='danger'] .pd-dot { background: #F43F5E; }
+
+  .pd-chip[aria-pressed='true'] {
+    background: var(--pd-on-bg);
+    border-color: var(--pd-on-bg);
+    color: var(--pd-on-text);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  }
+  .pd-chip[aria-pressed='true'][data-tone='success'] {
+    background: var(--pd-success-bg);
+    border-color: var(--pd-success-border);
+    color: var(--pd-success-text);
+    box-shadow: 0 0 0 1px var(--pd-success-ring);
+  }
+  .pd-chip[aria-pressed='true'][data-tone='warning'] {
+    background: var(--pd-warning-bg);
+    border-color: var(--pd-warning-border);
+    color: var(--pd-warning-text);
+    box-shadow: 0 0 0 1px var(--pd-warning-ring);
+  }
+  .pd-chip[aria-pressed='true'][data-tone='danger'] {
+    background: var(--pd-danger-bg);
+    border-color: var(--pd-danger-border);
+    color: var(--pd-danger-text);
+    box-shadow: 0 0 0 1px var(--pd-danger-ring);
+  }
+
+  .pd-segment {
+    display: inline-flex;
+    align-items: stretch;
+    max-width: 100%;
+    height: 2.25rem;
+    overflow-x: auto;
+    overflow-y: hidden;
+    gap: 0.125rem;
+    padding: 0.25rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--pd-border);
+    background: var(--pd-track);
+  }
+
+  .pd-segment > button {
+    flex: 1 0 auto;
+    padding: 0 0.75rem;
+    border-radius: 0.375rem;
+    color: var(--pd-muted);
+    font-size: 0.75rem;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  .pd-segment > button:hover { color: var(--pd-thumb-text); }
+
+  .pd-segment > button[aria-pressed='true'] {
+    background: var(--pd-thumb);
+    color: var(--pd-thumb-text);
+    font-weight: 600;
+    box-shadow: 0 0 0 1px var(--pd-thumb-ring), 0 1px 2px rgba(15, 23, 42, 0.1);
+  }
+
+  .pd-control:hover { border-color: var(--pd-chip-border-hover); }
+
+  .pd-control[data-active='true'] {
+    background: var(--pd-tint);
+    font-weight: 700;
+  }
+
+  .pd-brand-dot {
+    width: 0.375rem;
+    height: 0.375rem;
+    flex-shrink: 0;
+    border-radius: 9999px;
+    background: var(--brand-accent);
+  }
+
+  .pd-chip:focus-visible,
+  .pd-control:focus-visible,
+  .pd-applied:focus-visible {
+    outline: 2px solid var(--pd-focus);
+    outline-offset: 2px;
+  }
+
+  .pd-segment > button:focus-visible {
+    outline: 2px solid var(--pd-focus);
+    outline-offset: -2px;
+  }
+
+  input.pd-control:focus {
+    outline: none;
+    border-color: var(--pd-focus-border);
+    box-shadow: 0 0 0 2px var(--pd-focus-ring);
+  }
+
+  .pd-applied {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    height: 1.5rem;
+    padding: 0 0.5rem;
+    border-radius: 9999px;
+    border: 1px solid var(--pd-tag-border);
+    background: var(--pd-tag-bg);
+    color: var(--pd-tag-text);
+    font-size: 0.75rem;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .pd-applied:hover { border-color: var(--pd-chip-border-hover); }
+  .pd-applied:hover svg { opacity: 1; }
+
+  /* Date fields inside a toolbar match the other controls */
+  .pd-toolbar button[aria-haspopup='dialog'] {
+    min-height: 2.25rem;
+    background: var(--pd-chip-bg);
+    border-color: var(--pd-chip-border);
+    box-shadow: none;
+  }
+  .pd-toolbar button[aria-haspopup='dialog']:hover { border-color: var(--pd-chip-border-hover); }
+  .pd-toolbar button[aria-haspopup='dialog']:focus,
+  .pd-toolbar button[aria-haspopup='dialog'][aria-expanded='true'] {
+    border-color: var(--pd-focus-border);
+    box-shadow: 0 0 0 2px var(--pd-focus-ring);
+  }
+
+  /* Compact to look at, 44px to tap */
+  @media (pointer: coarse) {
+    .pd-chip::after,
+    .pd-applied::after,
+    button.pd-control::after {
+      content: '';
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: -0.375rem;
+      bottom: -0.375rem;
+    }
+    button.pd-control { position: relative; }
+  }
+}
+
+@layer utilities {
+  .scrollbar-none { scrollbar-width: none; }
+  .scrollbar-none::-webkit-scrollbar { display: none; }
+}
+
+/* The generic dark input rules are more specific than .pd-control, so restate them */
+html.dark input.pd-control:not([type='checkbox']):not([type='radio']):not(.keep-light):not(.keep-light *) {
+  background-color: var(--pd-chip-bg);
+  border-color: var(--pd-chip-border);
+}
+
+/* Neutral focus for every field in a toolbar, not the brand red */
+html.dark input.pd-control:not([type='checkbox']):not([type='radio']):not(.keep-light):not(.keep-light *):focus,
+html.dark .pd-toolbar input:not([type='checkbox']):not([type='radio']):not(.keep-light):not(.keep-light *):focus,
+html.dark .pd-toolbar select:not([data-x]):not([data-y]):not(.keep-light):not(.keep-light *):focus {
+  border-color: var(--pd-focus-border);
+  box-shadow: 0 0 0 2px var(--pd-focus-ring);
+}
+
+html.dark input.pd-control:not(.keep-light):not(.keep-light *)::placeholder {
+  color: var(--pd-muted);
 }
 
 /* Subtle scrollbars */

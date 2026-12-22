@@ -1,10 +1,13 @@
 'use client';
 
 import * as React from 'react';
-import { Plus, Search, Edit2, Loader2, Building2, Download, Upload, ShieldCheck } from 'lucide-react';
+import { Plus, Edit2, Loader2, Building2, Download, Upload, ShieldCheck } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from 'sonner';
+import { ActiveFilters } from '@/components/ui/active-filters';
+import { FilterToolbar } from '@/components/ui/filter-toolbar';
+import { SearchInput } from '@/components/ui/search-input';
 import { createVendor, updateVendor, toggleVendorActive } from '@/actions/vendors';
 import { VendorImportModal } from '@/components/vendors/vendor-import-modal';
 import {
@@ -430,16 +433,20 @@ export function VendorManagement({
         <>
 
       {/* Search Bar */}
-      <div className="mb-4 max-w-full sm:max-w-sm relative">
-        <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-        <Input
-          type="text"
+      <FilterToolbar className="mb-4">
+        <SearchInput
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={setSearch}
           placeholder="Search by trade name, beneficiary, bank, or IFSC..."
-          className="w-full min-h-[40px] pl-9 pr-3 rounded-lg border border-slate-200 bg-white text-xs text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#7F1D1D]"
+          className="sm:max-w-md"
         />
-      </div>
+        <ActiveFilters
+          shown={filteredVendors.length}
+          total={vendors.length}
+          filters={search ? [{ key: 'q', label: `Search: ${search}`, onRemove: () => setSearch('') }] : []}
+          onClearAll={() => setSearch('')}
+        />
+      </FilterToolbar>
 
       {/* Desktop Table (md+) */}
       <div className="hidden md:block bg-white rounded-xl border border-slate-200 overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
