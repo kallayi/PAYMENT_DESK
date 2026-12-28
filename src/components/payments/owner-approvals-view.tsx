@@ -17,7 +17,6 @@ import {
   ArrowRight,
   DollarSign,
   FileCheck2,
-  BellRing,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { OwnerApprovalCard } from '@/components/payments/owner-approval-card';
@@ -32,6 +31,9 @@ import {
   DialogDescription,
   DialogFooter,
 } from '@/components/ui/dialog';
+import { NudgeAlertButton } from '@/components/ui/nudge-alert-button';
+import { useNudgeAlerts } from '@/components/ui/use-nudge-alerts';
+import { showsNudge } from '@/lib/nudge';
 import { Button } from '@/components/ui/button';
 import { FilterChip } from '@/components/ui/filter-chip';
 import { ActiveFilters, type AppliedFilter } from '@/components/ui/active-filters';
@@ -45,7 +47,6 @@ import {
   ownerRejectPayment,
   ownerSwitchBank,
   bulkApprovePayments,
-  notifyPreparerBankReleased,
 } from '@/actions/payments';
 import { getSignedFileUrl } from '@/actions/storage';
 import {
@@ -64,6 +65,7 @@ import type {
 } from '@/types/database';
 
 interface OwnerApprovalsViewProps {
+  companyId?: string;
   initialPayments: PaymentItem[];
   initialVendorRequests?: VendorAccountRequest[];
   banks: CompanyBank[];
@@ -82,6 +84,7 @@ type ApproverTab =
   | 'APPROVED';
 
 export function OwnerApprovalsView({
+  companyId,
   initialPayments,
   initialVendorRequests = [],
   banks,
@@ -115,7 +118,6 @@ export function OwnerApprovalsView({
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(new Set());
   const [isBulkApproving, setIsBulkApproving] = React.useState<boolean>(false);
   const [isHiddenConfirmOpen, setIsHiddenConfirmOpen] = React.useState<boolean>(false);
-  const [isNotifyingAccounts, setIsNotifyingAccounts] = React.useState<boolean>(false);
 
   // Dialog & Drawer States
   const [rejectingItem, setRejectingItem] = React.useState<PaymentItem | null>(null);
@@ -633,24 +635,10 @@ export function OwnerApprovalsView({
     }
   };
 
-  const handleNotifyAccountsOtpDone = async () => {
-    if (isNotifyingAccounts || readyToPayItems.length === 0) return;
-    setIsNotifyingAccounts(true);
-    try {
-      const res = await notifyPreparerBankReleased({
-        paymentIds: readyToPayItems.map((p) => p.id),
-      });
-      if (!res.success) {
-        toast.error(res.error);
-        return;
-      }
-      toast.success('Accounts Preparer notified — ready to download UTRs');
-    } catch {
-      toast.error('Failed to notify Accounts team.');
-    } finally {
-      setIsNotifyingAccounts(false);
-    }
-  };
+  const { send: sendNudge, buttonProps: nudgeProps } = useNudgeAlerts(
+    companyId,
+    readyToPayItems.length > 0
+  );
 
   // Handler: View Bill
   const handleViewBill = async (item: PaymentItem) => {
@@ -1080,19 +1068,16 @@ export function OwnerApprovalsView({
               Optional: Once you complete the OTP release in Axis Bank Neo, alert Accounts so they can download UTRs.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleNotifyAccountsOtpDone}
-            disabled={isNotifyingAccounts}
-            className="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-emerald-300 bg-white hover:bg-emerald-100/70 disabled:opacity-50 text-emerald-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 shadow-2xs transition-colors cursor-pointer"
-          >
-            {isNotifyingAccounts ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <BellRing className="w-3.5 h-3.5" />
-            )}
-            <span>Notify Accounts: Bank OTP Done</span>
-          </button>
+          {showsNudge('ACCOUNTS_OTP_DONE', userRole, isAdmin) && (
+            <NudgeAlertButton
+              {...nudgeProps('ACCOUNTS_OTP_DONE')}
+              pendingCount={readyToPayItems.length}
+              pendingTotal={readyToPayTotal}
+              label="Notify Accounts: Bank OTP Done"
+              onTrigger={() => void sendNudge('ACCOUNTS_OTP_DONE')}
+              className="shrink-0"
+            />
+          )}
         </div>
       )}
 

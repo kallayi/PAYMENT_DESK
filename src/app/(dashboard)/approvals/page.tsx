@@ -107,6 +107,7 @@ export default async function ApprovalsPage() {
   return (
     <React.Suspense fallback={<ApprovalsLoadingSkeleton />}>
       <OwnerApprovalsView
+        companyId={activeCompany?.id}
         initialPayments={payments}
         initialVendorRequests={
           (vendorRequestsRes.data || []) as unknown as VendorAccountRequest[]

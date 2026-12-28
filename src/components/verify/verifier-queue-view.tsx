@@ -27,6 +27,9 @@ import { FilterSelect } from '@/components/ui/filter-select';
 import { PaymentModeFilterControl, paymentModeLabel } from '@/components/ui/payment-mode-filter';
 import { SearchInput } from '@/components/ui/search-input';
 import { Button } from '@/components/ui/button';
+import { NudgeAlertButton } from '@/components/ui/nudge-alert-button';
+import { useNudgeAlerts } from '@/components/ui/use-nudge-alerts';
+import { showsNudge } from '@/lib/nudge';
 import {
   Dialog,
   DialogContent,
@@ -61,6 +64,9 @@ interface VerifierQueueViewProps {
   initialPayments: PaymentItem[];
   initialVendorRequests?: VendorAccountRequest[];
   companyName: string;
+  companyId?: string;
+  pendingApprovalCount?: number;
+  pendingApprovalTotal?: number;
   banks?: CompanyBank[];
   userRole?: UserRole;
   isAdmin?: boolean;
@@ -79,6 +85,9 @@ export function VerifierQueueView({
   initialPayments,
   initialVendorRequests = [],
   companyName,
+  companyId,
+  pendingApprovalCount = 0,
+  pendingApprovalTotal = 0,
   banks = [],
   userRole = 'VERIFIER',
   isAdmin = false,
@@ -151,6 +160,10 @@ export function VerifierQueueView({
     () => vendorRequests.filter((r) => r.status === 'PENDING_VERIFICATION').length,
     [vendorRequests]
   );
+
+  const showApproverNudge =
+    pendingApprovalCount > 0 && showsNudge('APPROVER_APPROVAL', userRole, isAdmin);
+  const { send: sendNudge, buttonProps: nudgeProps } = useNudgeAlerts(companyId, showApproverNudge);
 
   // Handle Verify & Forward (Optimistic UI)
   const handleVerify = async (item: PaymentItem) => {
@@ -363,6 +376,22 @@ export function VerifierQueueView({
         />
       ) : (
         <>
+
+          {showApproverNudge && (
+            <div className="p-3 rounded-xl bg-white border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-slate-600">
+                <strong className="text-slate-900 tabular-nums">{pendingApprovalCount}</strong>{' '}
+                verified bill{pendingApprovalCount === 1 ? '' : 's'} ({formatINR(pendingApprovalTotal)}) waiting for approval.
+              </span>
+              <NudgeAlertButton
+                {...nudgeProps('APPROVER_APPROVAL')}
+                pendingCount={pendingApprovalCount}
+                pendingTotal={pendingApprovalTotal}
+                label="Remind Approver"
+                onTrigger={() => void sendNudge('APPROVER_APPROVAL')}
+              />
+            </div>
+          )}
 
           {/* KPI Overview Strip */}
           <div className="space-y-2.5">

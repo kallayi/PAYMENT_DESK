@@ -21,18 +21,23 @@ import {
   Landmark,
   CheckCircle2,
   ArrowRight,
-  BellRing,
   Save,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { saveBankDebitAccount } from '@/actions/banks';
-import { notifyApproverBankBatchReady } from '@/actions/payments';
+import { NudgeAlertButton, type NudgeAlertButtonProps } from '@/components/ui/nudge-alert-button';
 import { splitRowsByIfsc } from '@/lib/excel/ifsc';
 import type { BankBatchType, BulkExportRow } from '@/lib/excel/types';
 import { formatINR } from '@/lib/format';
 import type { CompanyBank, PaymentItem, PaymentMode } from '@/types/database';
 
 interface BankExcelExportModalProps {
+  /** Shared cooldown state for the Bank OTP alert; omitted when this user cannot send it. */
+  otpNudge?: Pick<
+    NudgeAlertButtonProps,
+    'stage' | 'cooldownUntil' | 'lastSentBy' | 'isSending' | 'isChecking'
+  >;
+  onAlertApprover: (paymentIds: string[], bankName?: string) => Promise<boolean>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   readyToPayItems: PaymentItem[];
@@ -56,6 +61,8 @@ const isSalaryPayment = (p: { purpose?: string | null }) =>
   (p.purpose || '').toLowerCase().includes('salary');
 
 export function BankExcelExportModal({
+  otpNudge,
+  onAlertApprover,
   open,
   onOpenChange,
   readyToPayItems,
@@ -85,7 +92,7 @@ export function BankExcelExportModal({
   const [downloadedTypes, setDownloadedTypes] = React.useState<Set<BankBatchType>>(
     () => new Set()
   );
-  const [isAlertingApprover, setIsAlertingApprover] = React.useState<boolean>(false);
+  const isAlertingApprover = otpNudge?.isSending ?? false;
   const [inlineDebitInput, setInlineDebitInput] = React.useState<string>('');
   const [isSavingDebit, setIsSavingDebit] = React.useState<boolean>(false);
 
@@ -330,24 +337,11 @@ export function BankExcelExportModal({
 
   const handleAlertApprover = async () => {
     if (activeExportPayments.length === 0 || isAlertingApprover) return;
-    setIsAlertingApprover(true);
-    try {
-      const res = await notifyApproverBankBatchReady({
-        paymentIds: activeExportPayments.map((p) => p.id),
-        bankName:
-          selectedBank?.bank_name || selectedBank?.full_name || bankShortCode,
-      });
-      if (!res.success) {
-        toast.error(res.error);
-        return;
-      }
-      toast.success('Approver notified — Ready for Bank OTP');
-      onOpenChange(false);
-    } catch {
-      toast.error('Failed to send Bank OTP alert to Approver.');
-    } finally {
-      setIsAlertingApprover(false);
-    }
+    const sent = await onAlertApprover(
+      activeExportPayments.map((p) => p.id),
+      selectedBank?.bank_name || selectedBank?.full_name || bankShortCode
+    );
+    if (sent) onOpenChange(false);
   };
 
   return (
@@ -793,25 +787,16 @@ export function BankExcelExportModal({
             >
               Close
             </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={
-                activeExportPayments.length === 0 ||
-                isAlertingApprover ||
-                downloadingType !== null
-              }
-              onClick={handleAlertApprover}
-              className="text-xs font-semibold border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 inline-flex items-center gap-1.5"
-            >
-              {isAlertingApprover ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <BellRing className="w-3.5 h-3.5 text-amber-700" />
-              )}
-              <span>Alert Approver &amp; Close</span>
-            </Button>
+            {otpNudge && (
+              <NudgeAlertButton
+                {...otpNudge}
+                pendingCount={activeExportPayments.length}
+                label="Alert Approver & Close"
+                onTrigger={() => void handleAlertApprover()}
+                isChecking={otpNudge.isChecking || downloadingType !== null}
+                size="sm"
+              />
+            )}
           </div>
           {onProceedToBatch && (
             <Button

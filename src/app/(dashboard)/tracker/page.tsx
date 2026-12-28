@@ -80,6 +80,7 @@ export default async function TrackerPage() {
     <React.Suspense fallback={<TrackerLoadingSkeleton />}>
       <LiveWorkflowTracker
         initialPayments={payments}
+        companyId={activeCompany?.id}
         companyName={activeCompany?.name || 'INDFURN'}
         userRole={profile.role}
         isAdmin={profile.is_admin}

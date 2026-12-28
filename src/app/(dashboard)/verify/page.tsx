@@ -68,17 +68,26 @@ export default async function VerifyPage() {
     .select(VENDOR_REQUEST_SELECT)
     .order('created_at', { ascending: false });
 
+  // Bills already forwarded, for the "Remind Approver" strip.
+  let pendingApprovalQuery = supabase
+    .from('payment_items')
+    .select('net_payable')
+    .eq('status', 'PENDING_APPROVAL');
+
   if (activeCompany) {
+    pendingApprovalQuery = pendingApprovalQuery.eq('company_id', activeCompany.id);
     paymentsQuery = paymentsQuery.eq('company_id', activeCompany.id);
     banksQuery = banksQuery.eq('company_id', activeCompany.id);
     vendorRequestsQuery = vendorRequestsQuery.eq('company_id', activeCompany.id);
   }
 
-  const [paymentsRes, banksRes, vendorRequestsRes] = await Promise.all([
+  const [paymentsRes, banksRes, vendorRequestsRes, pendingApprovalRes] = await Promise.all([
     paymentsQuery,
     banksQuery,
     vendorRequestsQuery,
+    pendingApprovalQuery,
   ]);
+  const pendingApprovalRows = (pendingApprovalRes.data || []) as { net_payable: number | null }[];
 
   if (paymentsRes.error) {
     console.error('Error fetching verification queue:', paymentsRes.error);
@@ -111,6 +120,12 @@ export default async function VerifyPage() {
           (vendorRequestsRes.data || []) as unknown as VendorAccountRequest[]
         }
         companyName={activeCompany?.name || 'INDFURN'}
+        companyId={activeCompany?.id}
+        pendingApprovalCount={pendingApprovalRows.length}
+        pendingApprovalTotal={pendingApprovalRows.reduce(
+          (sum, row) => sum + Number(row.net_payable || 0),
+          0
+        )}
         banks={(banksRes.data || []) as unknown as CompanyBank[]}
         userRole={profile.role}
         isAdmin={profile.is_admin}

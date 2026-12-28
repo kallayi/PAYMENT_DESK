@@ -34,12 +34,10 @@ import { ManageBanksModal } from '@/components/payments/manage-banks-modal';
 import { BankExcelExportModal } from '@/components/payments/bank-excel-export-modal';
 import { PaymentStatusBadge, BankBadge, PaymentModeBadge } from '@/components/payments/payment-status-badge';
 import { PaymentUrlSync, usePaymentHighlight } from '@/components/layout/payment-url-sync';
-import {
-  deleteDraftPayment,
-  notifyApproverBankBatchReady,
-  sendManualWorkflowAlert,
-  submitPayment,
-} from '@/actions/payments';
+import { deleteDraftPayment, submitPayment } from '@/actions/payments';
+import { NudgeAlertButton } from '@/components/ui/nudge-alert-button';
+import { useNudgeAlerts } from '@/components/ui/use-nudge-alerts';
+import { showsNudge, type NudgeStage } from '@/lib/nudge';
 import { getSignedFileUrl } from '@/actions/storage';
 import { Button } from '@/components/ui/button';
 import { ActiveFilters, type AppliedFilter } from '@/components/ui/active-filters';
@@ -75,6 +73,7 @@ import type {
   PaymentPurpose,
   PaymentStatus,
   RecurringReminder,
+  UserRole,
   Vendor,
 } from '@/types/database';
 
@@ -87,6 +86,8 @@ interface PaymentsWorkspaceProps {
   companyCode?: string;
   activeCompany?: Company | null;
   currentUserName?: string;
+  userRole: UserRole;
+  isAdmin?: boolean;
   initialFromReminder?: {
     id: string;
     title: string;
@@ -103,7 +104,7 @@ type PreparerTab =
   | 'PAID'
   | 'REJECTED';
 
-type ManualAlertStage = 'VERIFIER' | 'APPROVER_APPROVAL' | 'APPROVER_BANK_OTP';
+type ManualAlertStage = Exclude<NudgeStage, 'ACCOUNTS_OTP_DONE'>;
 
 function isOverdue(dueDateStr: string, status: PaymentStatus): boolean {
   if (['PAID', 'REJECTED', 'CANCELLED'].includes(status)) return false;
@@ -121,6 +122,8 @@ export function PaymentsWorkspace({
   companyCode = 'INDFURN',
   activeCompany,
   currentUserName = 'Accounts Team',
+  userRole,
+  isAdmin = false,
   initialFromReminder,
 }: PaymentsWorkspaceProps) {
   const router = useRouter();
@@ -188,7 +191,6 @@ export function PaymentsWorkspace({
   const [submittingPaymentId, setSubmittingPaymentId] = React.useState<string | null>(null);
   const [deletingPaymentId, setDeletingPaymentId] = React.useState<string | null>(null);
   const [viewingFileId, setViewingFileId] = React.useState<string | null>(null);
-  const [isAlertingApprover, setIsAlertingApprover] = React.useState<boolean>(false);
 
   const { highlightedId, triggerHighlight } = usePaymentHighlight();
   const paymentsRef = React.useRef(payments);
@@ -429,47 +431,6 @@ export function PaymentsWorkspace({
         ? `Today ${todayApprovedItems.length}`
         : `All ${approvedItemsList.length}`;
 
-  const handleNotifyApproverOtp = async () => {
-    if (activeBatchItems.length === 0 || isAlertingApprover) return;
-    setIsAlertingApprover(true);
-    try {
-      const uniqueBankLabels = Array.from(
-        new Set(
-          activeBatchItems
-            .map(
-              (item) =>
-                item.source_bank?.bank_name ||
-                item.source_bank?.full_name ||
-                item.source_bank?.short_code ||
-                item.source_bank?.short_name ||
-                ''
-            )
-            .filter(Boolean)
-        )
-      );
-      const bankName =
-        uniqueBankLabels.length === 1
-          ? uniqueBankLabels[0]
-          : uniqueBankLabels.length > 1
-            ? uniqueBankLabels.join(' / ')
-            : undefined;
-
-      const res = await notifyApproverBankBatchReady({
-        paymentIds: activeBatchItems.map((p) => p.id),
-        bankName,
-      });
-      if (!res.success) {
-        toast.error(res.error);
-        return;
-      }
-      toast.success('Approver notified — Ready for Bank OTP');
-    } catch {
-      toast.error('Failed to send Bank OTP alert to Approver.');
-    } finally {
-      setIsAlertingApprover(false);
-    }
-  };
-
   // Tab live counts & totals
   const pendingVerificationItems = payments.filter(
     (p) => p.status === 'PENDING_VERIFICATION'
@@ -484,10 +445,6 @@ export function PaymentsWorkspace({
     0
   );
   const pendingApprovalCount = pendingApprovalItems.length;
-  const pendingApprovalTotal = pendingApprovalItems.reduce(
-    (sum, p) => sum + Number(p.net_payable || 0),
-    0
-  );
   const holdCount = payments.filter((p) => p.status === 'ON_HOLD').length;
   const approvedCount = approvedItemsList.length;
   const approvedAllTotal = approvedItemsList.reduce(
@@ -497,11 +454,28 @@ export function PaymentsWorkspace({
   const paidCount = payments.filter((p) => p.status === 'PAID').length;
   const rejectedCount = payments.filter((p) => p.status === 'REJECTED').length;
 
+  // PENDING_APPROVAL only: held bills are not waiting on the Approver.
+  const awaitingApprovalItems = pendingApprovalItems.filter((p) => p.status === 'PENDING_APPROVAL');
+  const awaitingApprovalCount = awaitingApprovalItems.length;
+  const awaitingApprovalTotal = awaitingApprovalItems.reduce(
+    (sum, p) => sum + Number(p.net_payable || 0),
+    0
+  );
+
   // Manual Team Alert Dialog State
   const [isAlertModalOpen, setIsAlertModalOpen] = React.useState<boolean>(false);
   const [alertStage, setAlertStage] = React.useState<ManualAlertStage>('VERIFIER');
   const [alertCustomNote, setAlertCustomNote] = React.useState<string>('');
-  const [isSendingManualAlert, setIsSendingManualAlert] = React.useState<boolean>(false);
+
+  const { send: sendNudge, buttonProps: nudgeProps } = useNudgeAlerts(
+    activeCompany?.id,
+    pendingVerificationCount > 0 || awaitingApprovalCount > 0 || approvedCount > 0
+  );
+  const isSendingManualAlert = nudgeProps(alertStage).isSending;
+
+  const handleNotifyApproverOtp = () => {
+    void sendNudge('APPROVER_OTP', { paymentIds: activeBatchItems.map((p) => p.id) });
+  };
 
   const otpAlertItems =
     activeTab === 'APPROVED' && selectedApprovedIds.size > 0
@@ -512,68 +486,60 @@ export function PaymentsWorkspace({
       ? otpAlertItems.reduce((sum, p) => sum + Number(p.net_payable || 0), 0)
       : approvedAllTotal;
 
-  const openManualAlertModal = (preferredStage?: ManualAlertStage) => {
-    let defaultStage: ManualAlertStage = 'VERIFIER';
-    if (preferredStage) {
-      defaultStage = preferredStage;
-    } else if (activeTab === 'PENDING_VERIFICATION') {
-      defaultStage = 'VERIFIER';
-    } else if (activeTab === 'PENDING_APPROVAL') {
-      defaultStage = 'APPROVER_APPROVAL';
-    } else if (activeTab === 'APPROVED') {
-      defaultStage = 'APPROVER_BANK_OTP';
-    } else if (pendingVerificationCount > 0) {
-      defaultStage = 'VERIFIER';
-    } else if (pendingApprovalCount > 0) {
-      defaultStage = 'APPROVER_APPROVAL';
-    } else if (approvedCount > 0) {
-      defaultStage = 'APPROVER_BANK_OTP';
-    }
-    setAlertStage(defaultStage);
+  const alertOptions = [
+    {
+      id: 'VERIFIER' as const,
+      title: 'Notify Verifier — Pending Verification',
+      count: pendingVerificationCount,
+      total: pendingVerificationTotal,
+      hint: 'Notifies active Verifier(s) to check & forward bills',
+    },
+    {
+      id: 'APPROVER_APPROVAL' as const,
+      title: 'Notify Approver (Approval) — Pending Approval',
+      count: awaitingApprovalCount,
+      total: awaitingApprovalTotal,
+      hint: 'Notifies active Approver(s) to review & approve verified bills',
+    },
+    {
+      id: 'APPROVER_OTP' as const,
+      title: 'Alert Approver (Bank OTP) — Ready to Pay',
+      count: otpAlertItems.length,
+      total: otpAlertTotal,
+      hint:
+        activeTab === 'APPROVED' && selectedApprovedIds.size > 0
+          ? 'Alerting strictly for your checked Ready-to-Pay items'
+          : 'Alerts Approver that Bank Excel batch is uploaded & ready for OTP',
+    },
+  ].filter((option) => showsNudge(option.id, userRole, isAdmin));
+  const actionableAlerts = alertOptions.filter((option) => option.count > 0);
+  const selectedAlertCount = alertOptions.find((option) => option.id === alertStage)?.count ?? 0;
+
+  const openManualAlertModal = () => {
+    const tabStage: Partial<Record<PreparerTab, ManualAlertStage>> = {
+      PENDING_VERIFICATION: 'VERIFIER',
+      PENDING_APPROVAL: 'APPROVER_APPROVAL',
+      APPROVED: 'APPROVER_OTP',
+    };
+    const preferred =
+      actionableAlerts.find((option) => option.id === tabStage[activeTab]) ?? actionableAlerts[0];
+    if (!preferred) return;
+    setAlertStage(preferred.id);
     setAlertCustomNote('');
     setIsAlertModalOpen(true);
   };
 
-  const selectedStageCount =
-    alertStage === 'VERIFIER'
-      ? pendingVerificationCount
-      : alertStage === 'APPROVER_APPROVAL'
-        ? pendingApprovalCount
-        : otpAlertItems.length;
-
   const handleSendManualAlert = async () => {
-    if (isSendingManualAlert || selectedStageCount === 0) return;
-    setIsSendingManualAlert(true);
-    try {
-      const paymentIds =
-        alertStage === 'APPROVER_BANK_OTP' &&
-          activeTab === 'APPROVED' &&
-          selectedApprovedIds.size > 0
+    const sent = await sendNudge(alertStage, {
+      paymentIds:
+        alertStage === 'APPROVER_OTP' && activeTab === 'APPROVED' && selectedApprovedIds.size > 0
           ? otpAlertItems.map((p) => p.id)
-          : undefined;
-
-      const res = await sendManualWorkflowAlert({
-        targetStage: alertStage,
-        paymentIds,
-        customNote: alertCustomNote.trim() || null,
-      });
-
-      if (!res.success) {
-        toast.error(res.error);
-        return;
-      }
-
-      const targetLabel = alertStage === 'VERIFIER' ? 'Verifier' : 'Approver';
-      const s = res.data.itemCount === 1 ? '' : 's';
-      toast.success(
-        `Alert sent to ${targetLabel} (${res.data.itemCount} bill${s})`
-      );
+          : undefined,
+      customNote: alertCustomNote.trim() || null,
+    });
+    if (sent) {
       setIsAlertModalOpen(false);
       setAlertCustomNote('');
-    } catch {
-      toast.error('Failed to send team alert.');
-    } finally {
-      setIsSendingManualAlert(false);
     }
   };
 
@@ -857,14 +823,16 @@ export function PaymentsWorkspace({
             <span>Manage Banks</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => openManualAlertModal()}
-            className="min-h-[40px] sm:min-h-[36px] flex-1 sm:flex-initial px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-xs font-semibold text-amber-900 inline-flex items-center justify-center gap-1.5 transition-colors shadow-sm cursor-pointer"
-          >
-            <BellRing className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-            <span>Send Alert</span>
-          </button>
+          {actionableAlerts.length > 0 && (
+            <button
+              type="button"
+              onClick={openManualAlertModal}
+              className="min-h-[40px] sm:min-h-[36px] flex-1 sm:flex-initial px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-xs font-semibold text-amber-900 inline-flex items-center justify-center gap-1.5 transition-colors shadow-sm cursor-pointer"
+            >
+              <BellRing className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+              <span>Send Alert</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -941,34 +909,36 @@ export function PaymentsWorkspace({
 
       {/* CONTEXTUAL 1-CLICK NUDGE STRIPS FOR PENDING VERIFICATION & APPROVAL */}
       {activeTab === 'PENDING_VERIFICATION' && pendingVerificationCount > 0 && (
-        <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-medium text-amber-900">
-            <strong>{pendingVerificationCount}</strong> bill{pendingVerificationCount === 1 ? '' : 's'} ({formatINR(pendingVerificationTotal)}) awaiting verification.
+        <div className="p-3 rounded-xl bg-white border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-medium text-slate-600">
+            <strong className="text-slate-900 tabular-nums">{pendingVerificationCount}</strong> bill{pendingVerificationCount === 1 ? '' : 's'} ({formatINR(pendingVerificationTotal)}) awaiting verification.
           </span>
-          <button
-            type="button"
-            onClick={() => openManualAlertModal('VERIFIER')}
-            className="min-h-[34px] px-3 py-1 rounded-lg border border-amber-300 bg-white hover:bg-amber-100 text-amber-900 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <BellRing className="w-3.5 h-3.5 text-amber-700" />
-            <span>Remind Verifier ({pendingVerificationCount})</span>
-          </button>
+          {showsNudge('VERIFIER', userRole, isAdmin) && (
+            <NudgeAlertButton
+              {...nudgeProps('VERIFIER')}
+              pendingCount={pendingVerificationCount}
+              pendingTotal={pendingVerificationTotal}
+              label="Remind Verifier"
+              onTrigger={() => void sendNudge('VERIFIER')}
+            />
+          )}
         </div>
       )}
 
-      {activeTab === 'PENDING_APPROVAL' && pendingApprovalCount > 0 && (
-        <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-medium text-amber-900">
-            <strong>{pendingApprovalCount}</strong> bill{pendingApprovalCount === 1 ? '' : 's'} ({formatINR(pendingApprovalTotal)}) waiting for final approval.
+      {activeTab === 'PENDING_APPROVAL' && awaitingApprovalCount > 0 && (
+        <div className="p-3 rounded-xl bg-white border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-medium text-slate-600">
+            <strong className="text-slate-900 tabular-nums">{awaitingApprovalCount}</strong> bill{awaitingApprovalCount === 1 ? '' : 's'} ({formatINR(awaitingApprovalTotal)}) waiting for final approval.
           </span>
-          <button
-            type="button"
-            onClick={() => openManualAlertModal('APPROVER_APPROVAL')}
-            className="min-h-[34px] px-3 py-1 rounded-lg border border-amber-300 bg-white hover:bg-amber-100 text-amber-900 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <BellRing className="w-3.5 h-3.5 text-amber-700" />
-            <span>Remind Approver ({pendingApprovalCount})</span>
-          </button>
+          {showsNudge('APPROVER_APPROVAL', userRole, isAdmin) && (
+            <NudgeAlertButton
+              {...nudgeProps('APPROVER_APPROVAL')}
+              pendingCount={awaitingApprovalCount}
+              pendingTotal={awaitingApprovalTotal}
+              label="Remind Approver"
+              onTrigger={() => void sendNudge('APPROVER_APPROVAL')}
+            />
+          )}
         </div>
       )}
 
@@ -1145,20 +1115,16 @@ export function PaymentsWorkspace({
                     <span>2. Enter UTRs &amp; Settle Batch ({batchCountBadge})</span>
                   </button>
 
-                  <button
-                    type="button"
-                    disabled={activeBatchItems.length === 0 || isAlertingApprover}
-                    onClick={handleNotifyApproverOtp}
-                    title="Send manual alert to Approver that uploaded Bank Excel batch is ready for OTP"
-                    className="min-h-[40px] sm:min-h-[38px] px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 disabled:opacity-45 disabled:cursor-not-allowed text-amber-900 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    {isAlertingApprover ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-700" />
-                    ) : (
-                      <BellRing className="w-3.5 h-3.5 text-amber-700" />
-                    )}
-                    <span>Notify Approver (OTP)</span>
-                  </button>
+                  {showsNudge('APPROVER_OTP', userRole, isAdmin) && (
+                    <NudgeAlertButton
+                      {...nudgeProps('APPROVER_OTP')}
+                      pendingCount={activeBatchItems.length}
+                      pendingTotal={activeBatchTotal}
+                      label="Remind OTP"
+                      onTrigger={handleNotifyApproverOtp}
+                      className="sm:min-h-[38px]"
+                    />
+                  )}
                 </div>
               </div>
             )}
@@ -1784,6 +1750,8 @@ export function PaymentsWorkspace({
 
       {/* BANK BULK UPLOAD EXCEL EXPORT MODAL */}
       <BankExcelExportModal
+        otpNudge={showsNudge('APPROVER_OTP', userRole, isAdmin) ? nudgeProps('APPROVER_OTP') : undefined}
+        onAlertApprover={(paymentIds, bankName) => sendNudge('APPROVER_OTP', { paymentIds, bankName })}
         open={isExcelModalOpen}
         onOpenChange={setIsExcelModalOpen}
         readyToPayItems={activeBatchItems}
@@ -1827,32 +1795,7 @@ export function PaymentsWorkspace({
 
           <div className="space-y-4 py-1">
             <div className="space-y-2">
-              {[
-                {
-                  id: 'VERIFIER' as const,
-                  title: 'Notify Verifier — Pending Verification',
-                  count: pendingVerificationCount,
-                  total: pendingVerificationTotal,
-                  hint: 'Notifies active Verifier(s) to check & forward bills',
-                },
-                {
-                  id: 'APPROVER_APPROVAL' as const,
-                  title: 'Notify Approver (Approval) — Pending Approval / Hold',
-                  count: pendingApprovalCount,
-                  total: pendingApprovalTotal,
-                  hint: 'Notifies active Approver(s) to review & approve verified bills',
-                },
-                {
-                  id: 'APPROVER_BANK_OTP' as const,
-                  title: 'Alert Approver (Bank OTP) — Ready to Pay',
-                  count: otpAlertItems.length,
-                  total: otpAlertTotal,
-                  hint:
-                    activeTab === 'APPROVED' && selectedApprovedIds.size > 0
-                      ? 'Alerting strictly for your checked Ready-to-Pay items'
-                      : 'Alerts Approver that Bank Excel batch is uploaded & ready for OTP',
-                },
-              ].map((option) => {
+              {alertOptions.map((option) => {
                 const isSelected = alertStage === option.id;
                 const s = option.count === 1 ? '' : 's';
                 return (
@@ -1930,24 +1873,12 @@ export function PaymentsWorkspace({
             >
               Cancel
             </Button>
-            <Button
-              type="button"
-              onClick={handleSendManualAlert}
-              disabled={isSendingManualAlert || selectedStageCount === 0}
-              className="min-h-[38px] px-4 bg-[#7F1D1D] hover:bg-[#991B1B] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              {isSendingManualAlert ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Sending Alert...</span>
-                </>
-              ) : (
-                <>
-                  <BellRing className="w-3.5 h-3.5" />
-                  <span>Send Urgent Alert</span>
-                </>
-              )}
-            </Button>
+            <NudgeAlertButton
+              {...nudgeProps(alertStage)}
+              pendingCount={selectedAlertCount}
+              label="Send Urgent Alert"
+              onTrigger={() => void handleSendManualAlert()}
+            />
           </DialogFooter>
         </DialogContent>
       </Dialog>

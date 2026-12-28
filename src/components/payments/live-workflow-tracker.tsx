@@ -22,10 +22,14 @@ import { FilterRow, FilterToolbar } from '@/components/ui/filter-toolbar';
 import { PaymentModeFilterControl, paymentModeLabel } from '@/components/ui/payment-mode-filter';
 import { SearchInput } from '@/components/ui/search-input';
 import { PaymentModeBadge } from '@/components/payments/payment-status-badge';
+import { NudgeAlertButton } from '@/components/ui/nudge-alert-button';
+import { useNudgeAlerts } from '@/components/ui/use-nudge-alerts';
+import { showsNudge, type NudgeStage } from '@/lib/nudge';
 import type { PaymentItem, PaymentStatus, UserRole } from '@/types/database';
 
 interface LiveWorkflowTrackerProps {
   initialPayments: PaymentItem[];
+  companyId?: string;
   companyName: string;
   userRole: UserRole;
   isAdmin: boolean;
@@ -270,6 +274,7 @@ function buildStepsForPayment(item: PaymentItem): StepDescriptor[] {
 
 export function LiveWorkflowTracker({
   initialPayments,
+  companyId,
   companyName,
   userRole,
   isAdmin,
@@ -312,6 +317,23 @@ export function LiveWorkflowTracker({
       { id: 'APPROVED' as const, label: 'Ready to Pay', ...calc('APPROVED') },
     ];
   }, [payments]);
+
+  // One button per active stage this user is the previous step for.
+  const nudges = (
+    [
+      { stage: 'VERIFIER', status: 'PENDING_VERIFICATION', label: 'Remind Verifier' },
+      { stage: 'APPROVER_APPROVAL', status: 'PENDING_APPROVAL', label: 'Remind Approver' },
+      { stage: 'APPROVER_OTP', status: 'APPROVED', label: 'Remind OTP' },
+      { stage: 'ACCOUNTS_OTP_DONE', status: 'APPROVED', label: 'Notify Accounts: OTP Done' },
+    ] satisfies { stage: NudgeStage; status: PaymentStatus; label: string }[]
+  ).flatMap((nudge) => {
+    const summary = stageSummary.find((s) => s.id === nudge.status);
+    return summary && summary.count > 0 && showsNudge(nudge.stage, userRole, isAdmin)
+      ? [{ ...nudge, count: summary.count, total: summary.total, stageLabel: summary.label }]
+      : [];
+  });
+
+  const { send: sendNudge, buttonProps: nudgeProps } = useNudgeAlerts(companyId, nudges.length > 0);
 
   const visiblePayments = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -391,6 +413,28 @@ export function LiveWorkflowTracker({
           </FilterChip>
         ))}
       </div>
+
+      {/* Nudge the next step */}
+      {nudges.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border border-slate-200 bg-white p-3 shadow-xs">
+          {nudges.map((nudge) => (
+            <div
+              key={nudge.stage}
+              className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:justify-start"
+            >
+              <span className="text-xs font-medium text-slate-600">{nudge.stageLabel}</span>
+              <NudgeAlertButton
+                {...nudgeProps(nudge.stage)}
+                size="sm"
+                pendingCount={nudge.count}
+                pendingTotal={nudge.total}
+                label={nudge.label}
+                onTrigger={() => void sendNudge(nudge.stage)}
+              />
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Search & Live View Summary Strip */}
       <FilterToolbar>

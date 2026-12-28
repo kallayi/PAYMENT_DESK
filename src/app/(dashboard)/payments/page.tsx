@@ -145,6 +145,8 @@ export default async function PaymentsPage({ searchParams }: PaymentsPageProps) 
         companyCode={activeCompany?.code || 'INDFURN'}
         activeCompany={activeCompany}
         currentUserName={profile.full_name || 'Accounts Team'}
+        userRole={profile.role}
+        isAdmin={profile.is_admin}
         initialFromReminder={
           initialReminder
             ? {
