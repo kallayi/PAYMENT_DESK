@@ -2302,18 +2302,15 @@ export async function settlePaymentBatch(
 
         await admin.from('notifications').insert(notificationRows);
 
-        await Promise.race([
-          sendPushToUsers(auditorIds, {
-            title,
-            body,
-            url: auditUrl,
-            companyCode: activeCompany.code,
-            eventType: 'BATCH_SETTLED',
-            priority: 'normal',
-            actionLabel: 'Audit Batch',
-          }).then(() => undefined),
-          new Promise<void>((resolve) => setTimeout(resolve, 2500)),
-        ]);
+        await sendPushToUsers(auditorIds, {
+          title,
+          body,
+          url: auditUrl,
+          companyCode: activeCompany.code,
+          eventType: 'BATCH_SETTLED',
+          priority: 'normal',
+          actionLabel: 'Audit Batch',
+        });
       }
     }
   } catch (err) {

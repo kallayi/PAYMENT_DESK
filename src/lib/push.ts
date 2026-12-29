@@ -15,73 +15,138 @@ export interface PushPayload {
   tag?: string;
 }
 
+export interface PushDispatchResult {
+  delivered: number;
+  failed: number;
+  error?: string;
+}
+
+export interface PushDispatchOptions {
+  /**
+   * A user testing their own device: send only to this endpoint (it must belong to one of
+   * `userIds`) and skip the workflow allowlist, which would otherwise block Admin / Approver.
+   */
+  selfTestEndpoint?: string;
+}
+
+/** Longest a single push service request may take. */
+const PUSH_REQUEST_TIMEOUT_MS = 5000;
+/** Longest the whole dispatch may hold up the Server Action that awaits it. */
+const PUSH_DISPATCH_TIMEOUT_MS = 8000;
+
 /**
  * Dispatch PWA Web Push notifications to a list of user IDs.
- * Gracefully skips if VAPID keys are missing or invalid so builds & Server Actions never crash.
- * Automatically prunes expired/unsubscribed endpoints (HTTP 404 / 410).
+ *
+ * ALWAYS `await` this: a serverless function is frozen once its response is sent, which
+ * silently drops any push still in flight. It never throws and is time-bounded, so a slow or
+ * failing push service cannot break the workflow action that called it.
  */
 export async function sendPushToUsers(
   userIds: string[],
-  payload: PushPayload
-): Promise<void> {
-  if (!userIds || userIds.length === 0) return;
+  payload: PushPayload,
+  options: PushDispatchOptions = {}
+): Promise<PushDispatchResult> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<PushDispatchResult>((resolve) => {
+    timer = setTimeout(() => {
+      console.warn(`[WebPush] Dispatch exceeded ${PUSH_DISPATCH_TIMEOUT_MS}ms; continuing.`);
+      resolve({ delivered: 0, failed: 0, error: 'Push service timed out.' });
+    }, PUSH_DISPATCH_TIMEOUT_MS);
+  });
+
+  try {
+    return await Promise.race([deliverPush(userIds, payload, options), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function skipped(reason: string): PushDispatchResult {
+  console.warn(`[WebPush] ${reason} Skipping Web Push dispatch.`);
+  return { delivered: 0, failed: 0, error: reason };
+}
+
+async function deliverPush(
+  userIds: string[],
+  payload: PushPayload,
+  options: PushDispatchOptions
+): Promise<PushDispatchResult> {
+  if (!userIds || userIds.length === 0) return { delivered: 0, failed: 0 };
 
   const publicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim();
   const privateKey = process.env.VAPID_PRIVATE_KEY?.trim();
   const subject = process.env.VAPID_SUBJECT?.trim() || 'mailto:admin@indfurn.com';
 
-  if (!publicKey || !privateKey) {
-    console.warn(
-      '[WebPush] NEXT_PUBLIC_VAPID_PUBLIC_KEY or VAPID_PRIVATE_KEY is not set. Skipping Web Push dispatch.'
-    );
-    return;
-  }
-
+  if (!publicKey) return skipped('NEXT_PUBLIC_VAPID_PUBLIC_KEY is not set.');
+  if (!privateKey) return skipped('VAPID_PRIVATE_KEY is not set.');
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
-    console.warn('[WebPush] SUPABASE_SERVICE_ROLE_KEY is missing. Skipping Web Push dispatch.');
-    return;
+    return skipped('SUPABASE_SERVICE_ROLE_KEY is not set.');
   }
 
   try {
     webpush.setVapidDetails(subject, publicKey, privateKey);
   } catch (err) {
-    console.warn('[WebPush] Invalid VAPID configuration:', err);
-    return;
+    return skipped(
+      `Invalid VAPID configuration (${err instanceof Error ? err.message : String(err)}).`
+    );
   }
 
   try {
     const admin = createAdminClient();
     const uniqueUserIds = Array.from(new Set(userIds));
+    const { selfTestEndpoint } = options;
 
-    const { allowedIds, profilesById } = await filterRecipientsWithProfiles(
-      uniqueUserIds,
-      payload.eventType
-    );
-    if (allowedIds.length === 0) {
-      return;
+    let allowedIds = uniqueUserIds;
+    let profilesById: Awaited<ReturnType<typeof filterRecipientsWithProfiles>>['profilesById'] =
+      new Map();
+    if (!selfTestEndpoint) {
+      ({ allowedIds, profilesById } = await filterRecipientsWithProfiles(
+        uniqueUserIds,
+        payload.eventType
+      ));
     }
+    if (allowedIds.length === 0) return { delivered: 0, failed: 0 };
+
+    let subsQuery = admin
+      .from('push_subscriptions')
+      .select('id, user_id, endpoint, p256dh, auth')
+      .in('user_id', allowedIds);
+    if (selfTestEndpoint) subsQuery = subsQuery.eq('endpoint', selfTestEndpoint);
 
     const [subsRes, unreadRes] = await Promise.all([
-      admin
-        .from('push_subscriptions')
-        .select('id, user_id, endpoint, p256dh, auth')
-        .in('user_id', allowedIds),
+      subsQuery,
       admin
         .from('notifications')
-        .select('recipient_user_id, event_type')
+        .select('id, recipient_user_id, event_type, title, body')
         .eq('is_read', false)
-        .in('recipient_user_id', allowedIds),
+        .in('recipient_user_id', allowedIds)
+        .order('created_at', { ascending: false }),
     ]);
 
     const { data: subscriptions, error } = subsRes;
-    if (error || !subscriptions || subscriptions.length === 0) {
-      return;
+    if (error) return skipped(`Could not read push subscriptions (${error.message}).`);
+    if (!subscriptions || subscriptions.length === 0) {
+      console.info(
+        `[WebPush] None of ${allowedIds.length} recipient(s) has a subscribed device for ${payload.eventType || 'this alert'}.`
+      );
+      return { delivered: 0, failed: 0, error: 'This device is not registered for push.' };
     }
 
     const unreadCountByUser = new Map<string, number>();
+    // The row just saved for this alert, per recipient. Its ID doubles as the OS notification
+    // tag, so the push and the open tab's fallback popup collapse into one.
+    const notificationIdByUser = new Map<string, string>();
     if (!unreadRes.error && unreadRes.data) {
       for (const row of unreadRes.data) {
         if (!row.recipient_user_id) continue;
+        if (
+          !notificationIdByUser.has(row.recipient_user_id) &&
+          row.event_type === payload.eventType &&
+          row.title === payload.title &&
+          row.body === payload.body
+        ) {
+          notificationIdByUser.set(row.recipient_user_id, row.id);
+        }
         const recipientProfile = profilesById.get(row.recipient_user_id);
         if (
           recipientProfile &&
@@ -123,7 +188,7 @@ export async function sendPushToUsers(
               companyCode: resolvedCompanyCode,
               priority,
               actionLabel,
-              tag: payload.tag,
+              tag: notificationIdByUser.get(sub.user_id) ?? payload.tag,
               badgeCount,
             });
             payloadByUserId.set(sub.user_id, stringifiedPayload);
@@ -141,12 +206,17 @@ export async function sendPushToUsers(
             {
               TTL: 86400,
               urgency: priority === 'urgent' ? 'high' : 'normal',
+              timeout: PUSH_REQUEST_TIMEOUT_MS,
             }
           );
         } catch (pushErr: any) {
           const statusCode = pushErr?.statusCode;
           if (statusCode === 404 || statusCode === 410) {
             staleEndpoints.push(sub.endpoint);
+          } else if (statusCode === 401 || statusCode === 403) {
+            console.warn(
+              `[WebPush] Push service refused the VAPID key (${statusCode}). The device subscribed with a different key pair than this server uses.`
+            );
           } else {
             console.warn('[WebPush] Delivery failed for endpoint:', statusCode || pushErr?.message);
           }
@@ -155,8 +225,6 @@ export async function sendPushToUsers(
       })
     );
 
-    void results;
-
     // Clean up expired / uninstalled endpoints
     if (staleEndpoints.length > 0) {
       await admin
@@ -164,7 +232,16 @@ export async function sendPushToUsers(
         .delete()
         .in('endpoint', staleEndpoints);
     }
+
+    const delivered = results.filter((r) => r.status === 'fulfilled').length;
+    const failed = results.length - delivered;
+    return {
+      delivered,
+      failed,
+      error: delivered === 0 ? 'The push service rejected this device.' : undefined,
+    };
   } catch (err) {
     console.warn('[WebPush] Unexpected dispatch error:', err);
+    return { delivered: 0, failed: 0, error: 'Unexpected push error.' };
   }
 }

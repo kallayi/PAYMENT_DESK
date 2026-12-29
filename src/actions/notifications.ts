@@ -400,22 +400,15 @@ export async function sendManualAlert(input: {
     });
   }
 
-  try {
-    await Promise.race([
-      sendPushToUsers(recipientIds, {
-        title: alert.title,
-        body: alert.body,
-        url: alert.actionUrl,
-        companyCode: company.code,
-        eventType: alert.eventType,
-        priority: 'urgent',
-        actionLabel: alert.actionLabel,
-      }),
-      new Promise<void>((resolve) => setTimeout(resolve, 2500)),
-    ]);
-  } catch (err) {
-    console.warn('[Notifications] Non-blocking push delivery failed:', err);
-  }
+  await sendPushToUsers(recipientIds, {
+    title: alert.title,
+    body: alert.body,
+    url: alert.actionUrl,
+    companyCode: company.code,
+    eventType: alert.eventType,
+    priority: 'urgent',
+    actionLabel: alert.actionLabel,
+  });
 
   return {
     success: true,

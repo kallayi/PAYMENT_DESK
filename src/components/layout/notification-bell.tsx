@@ -28,7 +28,16 @@ import {
   type AlertPriority,
 } from '@/lib/alert-sound';
 import { formatActionTimestamp } from '@/lib/format';
-import { isNotificationAllowedForProfile } from '@/lib/notification-allowlist';
+import {
+  ADMIN_APPROVER_ALLOWED_EVENT_LIST,
+  isNotificationAllowedForProfile,
+} from '@/lib/notification-allowlist';
+import {
+  notificationPopupId,
+  showDesktopNotification,
+  showDesktopNotificationIfHidden,
+  showNotificationPopup,
+} from '@/components/layout/notification-popup';
 import type { Company, Notification, NotificationEvent, UserRole } from '@/types/database';
 
 interface NotificationBellProps {
@@ -157,6 +166,9 @@ function formatRelativeTime(isoString: string): string {
 
 const PUSH_STATE_EVENT = 'payment-desk-push-changed';
 const PUSH_BANNER_DISMISSED_KEY = 'payment-desk-push-banner-dismissed';
+const POLL_VISIBLE_MS = 15000;
+const POLL_HIDDEN_MS = 60000;
+const MAX_POPUPS_AT_ONCE = 3;
 
 const URGENT_NOTIFICATION_EVENTS = new Set<string>([
   'SUBMITTED_FOR_VERIFICATION',
@@ -227,6 +239,47 @@ function isPushServiceAbortError(err: unknown): boolean {
   );
 }
 
+/** False when the subscription was made with a VAPID key this deployment no longer uses. */
+function hasSameServerKey(
+  subscription: globalThis.PushSubscription,
+  serverKey: Uint8Array
+): boolean {
+  const current = subscription.options?.applicationServerKey;
+  if (!current) return true;
+  const bytes = new Uint8Array(current);
+  return bytes.length === serverKey.length && bytes.every((b, i) => b === serverKey[i]);
+}
+
+async function getDeviceSubscription(): Promise<globalThis.PushSubscription | null> {
+  if (
+    !window.isSecureContext ||
+    !('serviceWorker' in navigator) ||
+    !('PushManager' in window)
+  ) {
+    return null;
+  }
+  const reg = await navigator.serviceWorker.getRegistration('/sw.js');
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+
+/**
+ * A browser holds one push subscription, saved server-side against whoever enabled it. Re-save
+ * it for the signed-in user so a shared PC (or a pruned row) does not silently lose alerts.
+ */
+async function resyncDeviceSubscription(): Promise<void> {
+  if (!('Notification' in window) || window.Notification.permission !== 'granted') return;
+  const existing = await getDeviceSubscription();
+  if (!existing) return;
+
+  const vapidPublicKey = (process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || '').trim();
+  if (vapidPublicKey && !hasSameServerKey(existing, urlBase64ToUint8Array(vapidPublicKey))) {
+    await existing.unsubscribe();
+    await subscribeDeviceToPush();
+    return;
+  }
+  await syncSubscriptionToServer(existing);
+}
+
 async function subscribeDeviceToPush(): Promise<{ ok: true } | { ok: false; error: string }> {
   const vapidPublicKey = (process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || '').trim();
   if (!vapidPublicKey) {
@@ -236,22 +289,25 @@ async function subscribeDeviceToPush(): Promise<{ ok: true } | { ok: false; erro
     };
   }
 
-  await navigator.serviceWorker.register('/sw.js');
-  const reg = await navigator.serviceWorker.ready;
-
+  // Ask before any other await: some browsers only prompt straight after a click.
   const permission = await window.Notification.requestPermission();
   if (permission !== 'granted') {
     return { ok: false, error: 'Browser notification permission was denied.' };
   }
+
+  await navigator.serviceWorker.register('/sw.js');
+  const reg = await navigator.serviceWorker.ready;
 
   const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey);
   const existing = await reg.pushManager.getSubscription();
 
   // First try syncing an existing browser subscription to avoid unnecessary churn
   if (existing) {
-    const syncExistingRes = await syncSubscriptionToServer(existing);
-    if (syncExistingRes.ok) {
-      return { ok: true };
+    if (hasSameServerKey(existing, applicationServerKey)) {
+      const syncExistingRes = await syncSubscriptionToServer(existing);
+      if (syncExistingRes.ok) {
+        return { ok: true };
+      }
     }
     await existing.unsubscribe().catch(() => { });
   }
@@ -340,7 +396,11 @@ function usePushStatus() {
     refreshPushState();
     const handleSync = () => refreshPushState();
     window.addEventListener(PUSH_STATE_EVENT, handleSync);
-    return () => window.removeEventListener(PUSH_STATE_EVENT, handleSync);
+    window.addEventListener('focus', handleSync);
+    return () => {
+      window.removeEventListener(PUSH_STATE_EVENT, handleSync);
+      window.removeEventListener('focus', handleSync);
+    };
   }, [refreshPushState]);
 
   return {
@@ -480,7 +540,15 @@ export function NotificationBell({
   );
 
   // Web Push opt-in status & sound mute preference
-  const { isSecureContext, pushSupported, isPushEnabled, setIsPushEnabled } = usePushStatus();
+  const {
+    isSecureContext,
+    pushSupported,
+    isPushEnabled,
+    permissionState,
+    hasChecked,
+    setIsPushEnabled,
+  } = usePushStatus();
+  const [isTestingPopup, setIsTestingPopup] = React.useState<boolean>(false);
   const [isTogglingPush, setIsTogglingPush] = React.useState<boolean>(false);
   const [isSoundMuted, setIsSoundMuted] = React.useState<boolean>(false);
   const [viewFilter, setViewFilter] = React.useState<'unread' | 'all'>('unread');
@@ -491,14 +559,171 @@ export function NotificationBell({
   );
   const unreadCountRef = React.useRef<number>(initialUnreadCount);
 
+  // Everything already on screen at page load counts as seen, so a refresh never re-announces it.
+  const [seenIds] = React.useState(() => new Set(initialNotifications.map((n) => n.id)));
+  const [newestAtLoad] = React.useState(() =>
+    initialNotifications.reduce((max, n) => Math.max(max, Date.parse(n.created_at) || 0), 0)
+  );
+  // Read on this device; a fetch that started earlier must not flip these back to unread.
+  const [locallyReadIds] = React.useState(() => new Set<string>());
+  const viewNotificationRef = React.useRef<(item: Notification) => void>(() => { });
+
+  // The company list is a new array on every refresh; read it through a ref so the announcer
+  // (and the Realtime channel and poller that depend on it) stay stable.
+  const companyByIdRef = React.useRef(companyById);
+  React.useEffect(() => {
+    companyByIdRef.current = companyById;
+  }, [companyById]);
+
+  const applyLocalReads = React.useCallback(
+    (list: Notification[]) =>
+      list.map((n) => (!n.is_read && locallyReadIds.has(n.id) ? { ...n, is_read: true } : n)),
+    [locallyReadIds]
+  );
+
+  /** Pop up whatever in `incoming` has not been seen before, from any delivery path. */
+  const announceNewNotifications = React.useCallback(
+    (incoming: Notification[]) => {
+      const fresh = incoming.filter((n) => !seenIds.has(n.id));
+      fresh.forEach((n) => seenIds.add(n.id));
+      // Older rows can surface when newer ones drop off the list; those are not news.
+      const toPop = fresh.filter(
+        (n) => !n.is_read && Date.parse(n.created_at) >= newestAtLoad - 60000
+      );
+      if (toPop.length === 0) return;
+
+      playNotificationAlertSound(
+        toPop.some((n) => getNotificationAlertPriority(n.event_type) === 'urgent')
+          ? 'urgent'
+          : 'normal'
+      );
+
+      toPop
+        .slice(0, MAX_POPUPS_AT_ONCE)
+        .reverse()
+        .forEach((n) => {
+          const companyCode =
+            (n.company_id ? companyByIdRef.current.get(n.company_id)?.code : undefined)?.toUpperCase() ||
+            (/\[VINMORE\]/i.test(n.title) ? 'VINMORE' : 'INDFURN');
+          showNotificationPopup({
+            notification: n,
+            companyCode,
+            urgent: getNotificationAlertPriority(n.event_type) === 'urgent',
+            onView: () => viewNotificationRef.current(n),
+          });
+          showDesktopNotificationIfHidden({
+            tag: n.id,
+            title: n.title,
+            body: n.body,
+            url: resolveNotificationTargetUrl(n, userRole, isAdmin),
+            companyCode,
+          });
+        });
+
+      if (toPop.length > MAX_POPUPS_AT_ONCE) {
+        toast.info(`${toPop.length - MAX_POPUPS_AT_ONCE} more new alerts in the bell.`);
+      }
+    },
+    [seenIds, newestAtLoad, userRole, isAdmin]
+  );
+
   React.useEffect(() => {
     setIsSoundMuted(isAlertSoundMuted());
   }, []);
 
   React.useEffect(() => {
-    setNotifications(sanitizeNotificationsForUser(initialNotifications));
+    const list = applyLocalReads(sanitizeNotificationsForUser(initialNotifications));
+    setNotifications(list);
     setUnreadCount(initialUnreadCount);
-  }, [initialNotifications, initialUnreadCount, sanitizeNotificationsForUser]);
+    announceNewNotifications(list);
+  }, [
+    initialNotifications,
+    initialUnreadCount,
+    sanitizeNotificationsForUser,
+    applyLocalReads,
+    announceNewNotifications,
+  ]);
+
+  React.useEffect(() => {
+    void resyncDeviceSubscription()
+      .catch((err) => console.warn('[Notifications] Push re-sync failed:', err))
+      .finally(() => window.dispatchEvent(new Event(PUSH_STATE_EVENT)));
+  }, [userId]);
+
+  // Polling backstop for Realtime: asks Supabase directly (RLS returns only this user's rows).
+  React.useEffect(() => {
+    const supabase = createClient();
+    let isDisposed = false;
+    let inFlight = false;
+    let lastPollAt = Date.now();
+
+    const poll = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      lastPollAt = Date.now();
+      try {
+        let listQuery = supabase
+          .from('notifications')
+          .select('*')
+          .eq('recipient_user_id', userId);
+        let countQuery = supabase
+          .from('notifications')
+          .select('id', { count: 'exact', head: true })
+          .eq('recipient_user_id', userId)
+          .eq('is_read', false);
+        if (isRestrictedApprover) {
+          listQuery = listQuery.in('event_type', ADMIN_APPROVER_ALLOWED_EVENT_LIST);
+          countQuery = countQuery.in('event_type', ADMIN_APPROVER_ALLOWED_EVENT_LIST);
+        }
+
+        const [listRes, countRes] = await Promise.all([
+          listQuery.order('created_at', { ascending: false }).limit(25),
+          countQuery,
+        ]);
+        if (isDisposed || listRes.error || countRes.error) return;
+
+        const rows = (listRes.data || []) as Notification[];
+        const staleUnread = rows.filter((n) => !n.is_read && locallyReadIds.has(n.id)).length;
+        const list = applyLocalReads(rows);
+        list.forEach((n) => {
+          if (n.is_read) toast.dismiss(notificationPopupId(n.id));
+        });
+        setNotifications(list);
+        setUnreadCount(Math.max(0, (countRes.count || 0) - staleUnread));
+        announceNewNotifications(list);
+      } catch (err) {
+        console.warn('[Notifications] Poll failed:', err);
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const interval = window.setInterval(() => {
+      const gap = document.visibilityState === 'visible' ? POLL_VISIBLE_MS : POLL_HIDDEN_MS;
+      if (Date.now() - lastPollAt >= gap - 1000) void poll();
+    }, POLL_VISIBLE_MS);
+
+    const handleResume = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastPollAt > 3000) void poll();
+    };
+    window.addEventListener('focus', handleResume);
+    window.addEventListener('online', handleResume);
+    document.addEventListener('visibilitychange', handleResume);
+
+    return () => {
+      isDisposed = true;
+      window.clearInterval(interval);
+      window.removeEventListener('focus', handleResume);
+      window.removeEventListener('online', handleResume);
+      document.removeEventListener('visibilitychange', handleResume);
+    };
+  }, [
+    userId,
+    isRestrictedApprover,
+    locallyReadIds,
+    applyLocalReads,
+    announceNewNotifications,
+  ]);
 
   React.useEffect(() => {
     notificationsRef.current = notifications;
@@ -558,13 +783,14 @@ export function NotificationBell({
           }
           const alreadyExists = notificationsRef.current.some((n) => n.id === newNotif.id);
           if (!alreadyExists) {
-            setNotifications((prev) => [newNotif, ...prev].slice(0, 25));
+            setNotifications((prev) =>
+              prev.some((n) => n.id === newNotif.id) ? prev : [newNotif, ...prev].slice(0, 25)
+            );
             if (!newNotif.is_read) {
               setUnreadCount((prev) => prev + 1);
             }
-            playNotificationAlertSound(getNotificationAlertPriority(newNotif.event_type));
-            toast.info(newNotif.title, { description: newNotif.body });
           }
+          announceNewNotifications([newNotif]);
           startTransition(() => {
             router.refresh();
           });
@@ -609,6 +835,10 @@ export function NotificationBell({
             prev.map((n) => (n.id === updatedNotif.id ? { ...n, ...updatedNotif } : n))
           );
 
+          if (updatedNotif.is_read) {
+            toast.dismiss(notificationPopupId(updatedNotif.id));
+          }
+
           if (
             updatedNotif.is_read &&
             typeof navigator !== 'undefined' &&
@@ -629,7 +859,7 @@ export function NotificationBell({
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [userId, router]);
+  }, [userId, userRole, isAdmin, router, announceNewNotifications]);
 
   // Close popover when clicking outside
   React.useEffect(() => {
@@ -685,7 +915,7 @@ export function NotificationBell({
 
       setIsPushEnabled(true);
       window.dispatchEvent(new Event(PUSH_STATE_EVENT));
-      toast.success('Push alerts enabled on this device!');
+      toast.success('Desktop popups enabled on this device.');
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : 'Failed to configure push alerts.');
     } finally {
@@ -697,7 +927,11 @@ export function NotificationBell({
     setIsOpen(false);
     const targetUrl = resolveNotificationTargetUrl(item, userRole, isAdmin);
 
-    if (!item.is_read) {
+    toast.dismiss(notificationPopupId(item.id));
+    const current = notificationsRef.current.find((n) => n.id === item.id) ?? item;
+
+    if (!current.is_read && !locallyReadIds.has(item.id)) {
+      locallyReadIds.add(item.id);
       setNotifications((prev) =>
         prev.map((n) => (n.id === item.id ? { ...n, is_read: true } : n))
       );
@@ -722,11 +956,96 @@ export function NotificationBell({
     router.push(targetUrl);
   };
 
+  // Popups outlive the render that created them, so they call through a ref.
+  React.useEffect(() => {
+    viewNotificationRef.current = (item) => void handleNotificationClick(item);
+  });
+
+  const handleTestPopup = async () => {
+    const companyCode =
+      (activeCompanyId ? companyById.get(activeCompanyId)?.code : undefined)?.toUpperCase() ||
+      'INDFURN';
+    const sample = {
+      id: `test-${Date.now()}`,
+      title: `[${companyCode}] Test Popup`,
+      body: 'This is how new payment alerts will appear.',
+      created_at: new Date().toISOString(),
+    };
+    setIsTestingPopup(true);
+    showNotificationPopup({ notification: sample, companyCode });
+    playNotificationAlertSound('normal');
+
+    try {
+      const permission =
+        'Notification' in window ? await window.Notification.requestPermission() : 'denied';
+      window.dispatchEvent(new Event(PUSH_STATE_EVENT));
+      if (permission !== 'granted') {
+        toast.warning(
+          'In-app popup works. Desktop notifications are not allowed — enable them in site settings.',
+          { duration: 8000 }
+        );
+        return;
+      }
+
+      const showLocally = () =>
+        showDesktopNotification({
+          tag: sample.id,
+          title: sample.title,
+          body: sample.body,
+          url: '/',
+          companyCode,
+        });
+
+      const subscription = await getDeviceSubscription();
+      if (!subscription) {
+        await showLocally();
+        toast.info(
+          'Shown by this tab only. Tap Enable Desktop Popups to also get alerts when Payment Desk is closed.',
+          { duration: 8000 }
+        );
+        return;
+      }
+
+      const res = await fetch('/api/push/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ endpoint: subscription.endpoint }),
+      });
+      const result = (await res.json().catch(() => ({}))) as {
+        delivered?: number;
+        error?: string;
+      };
+      if (res.ok && result.delivered) {
+        toast.success(
+          'Test push sent. No desktop popup? Check Windows notification settings and turn off Do not disturb.',
+          { duration: 8000 }
+        );
+        return;
+      }
+      await showLocally();
+      toast.error(`Server push failed: ${result.error || 'unknown error'}`, { duration: 8000 });
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Test popup failed.');
+    } finally {
+      setIsTestingPopup(false);
+    }
+  };
+
   const handleMarkAllRead = async () => {
     if (unreadCount === 0) return;
 
     const prevNotifs = notifications;
     const prevCount = unreadCount;
+    const newlyReadIds = prevNotifs.filter((n) => !n.is_read).map((n) => n.id);
+    newlyReadIds.forEach((id) => {
+      locallyReadIds.add(id);
+      toast.dismiss(notificationPopupId(id));
+    });
+    const rollback = () => {
+      newlyReadIds.forEach((id) => locallyReadIds.delete(id));
+      setNotifications(prevNotifs);
+      setUnreadCount(prevCount);
+    };
 
     setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
     setUnreadCount(0);
@@ -735,13 +1054,11 @@ export function NotificationBell({
     try {
       const res = await markAllNotificationsRead();
       if (!res.success) {
-        setNotifications(prevNotifs);
-        setUnreadCount(prevCount);
+        rollback();
         toast.error(res.error || 'Failed to mark all as read.');
       }
     } catch {
-      setNotifications(prevNotifs);
-      setUnreadCount(prevCount);
+      rollback();
     } finally {
       setIsMarkingAll(false);
     }
@@ -839,41 +1156,36 @@ export function NotificationBell({
             </button>
           </div>
 
-          {/* Push Opt-in Strip */}
+          {/* Desktop popup status: shown only while push is not active on this device */}
           {!isSecureContext ? (
             <div className="px-4 py-2 border-b border-slate-100 bg-amber-50/50 text-[11px] text-amber-800">
-              Open via HTTPS (Live link) to enable lock-screen alerts.
+              Open via HTTPS (Live link) to enable desktop popups.
+            </div>
+          ) : !pushSupported || !hasChecked || isPushEnabled ? null : permissionState === 'denied' ? (
+            <div className="px-4 py-2 border-b border-slate-100 bg-amber-50/50 text-[11px] text-amber-800">
+              Browser notifications blocked — enable in site settings.
             </div>
           ) : (
-            pushSupported && (
-              <div className="px-4 py-2 border-b border-slate-100 bg-white flex items-center justify-between gap-2 text-[11px]">
-                <span className="text-slate-500 truncate">
-                  {isPushEnabled ? 'Device push alerts active' : 'Get instant mobile/desktop alerts'}
-                </span>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={handleTogglePush}
-                    disabled={isTogglingPush}
-                    className={`px-2.5 py-1 rounded-md font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer ${isPushEnabled
-                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
-                      : 'bg-brand text-white hover:bg-brand-hover'
-                      }`}
-                  >
-                    {isTogglingPush ? (
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                    ) : (
-                      <BellRing className="w-3 h-3" />
-                    )}
-                    <span>{isPushEnabled ? 'Push Enabled' : 'Enable Push Alerts'}</span>
-                  </button>
-                </div>
-              </div>
-            )
+            <div className="px-4 py-2 border-b border-slate-100 bg-amber-50/50 flex items-center justify-between gap-2 text-[11px]">
+              <span className="text-amber-800">Desktop popups are off.</span>
+              <button
+                type="button"
+                onClick={handleTogglePush}
+                disabled={isTogglingPush}
+                className="px-2.5 py-1 rounded-md font-semibold inline-flex items-center gap-1 shrink-0 bg-brand text-white hover:bg-brand-hover transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {isTogglingPush ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <BellRing className="w-3 h-3" />
+                )}
+                <span>Enable Desktop Popups</span>
+              </button>
+            </div>
           )}
 
           {/* Notifications List */}
-          <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+          <div className="max-h-80 min-h-0 overflow-y-auto divide-y divide-slate-100">
             {visibleNotifications.length === 0 ? (
               <div className="p-8 text-center">
                 <Bell className="w-7 h-7 text-slate-300 mx-auto mb-1.5" />
@@ -973,6 +1285,32 @@ export function NotificationBell({
                   </button>
                 );
               })
+            )}
+          </div>
+
+          <div className="px-4 py-2 border-t border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2 text-[11px]">
+            <button
+              type="button"
+              onClick={handleTestPopup}
+              disabled={isTestingPopup}
+              className="font-semibold text-brand hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+            >
+              {isTestingPopup ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <BellRing className="w-3 h-3" />
+              )}
+              <span>Test Popup</span>
+            </button>
+            {isPushEnabled && (
+              <button
+                type="button"
+                onClick={handleTogglePush}
+                disabled={isTogglingPush}
+                className="text-slate-500 hover:text-slate-800 hover:underline cursor-pointer disabled:opacity-60"
+              >
+                Turn off desktop popups
+              </button>
             )}
           </div>
         </div>

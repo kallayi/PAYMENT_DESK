@@ -157,7 +157,7 @@ export async function checkAndDispatchDueReminders(
 
         if (!insertError) {
           dispatchedCount += 1;
-          void sendPushToUsers(recipientIds, {
+          await sendPushToUsers(recipientIds, {
             title,
             body,
             url: '/reminders',

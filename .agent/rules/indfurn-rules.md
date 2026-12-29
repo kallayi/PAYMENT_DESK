@@ -112,7 +112,10 @@ Use **4 Operational Roles** + an **`is_admin` boolean flag** on `public.profiles
 - **Workflow Notifications (In-App + PWA Web Push):**
   - `PREPARER` submits (`PENDING_VERIFICATION`) → notify `VERIFIER`.
   - `VERIFIER` verifies (`PENDING_APPROVAL`) → notify `APPROVER`.
-  - `APPROVER` approves / holds / rejects → notify `PREPARER`.
+  - Payment approved (`APPROVED`) → notify **BOTH** `PREPARER` and `VERIFIER`, excluding the acting approver. `PREPARER` deep-links to `/payments?tab=APPROVED`; `VERIFIER` deep-links to `/tracker` (`/payments` is Preparer-only). This is intentional — do NOT revert to Preparer-only.
+  - `APPROVER` holds / rejects → notify `PREPARER`.
+  - The acting user is never notified about their own action.
+  - Server code must `await sendPushToUsers(...)` (it is time-bounded and never throws) — un-awaited pushes are dropped when the serverless function freezes.
   - **Do NOT** send notifications when an item is marked `PAID`.
 - **Monthly Recurring Reminders:** Simple list/alert for recurring dues (e.g., KSEB, Staff Salary) visible strictly to `PREPARER` / Accounts users.
 

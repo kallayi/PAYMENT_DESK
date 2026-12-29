@@ -35,7 +35,9 @@ export interface DispatchWorkflowNotificationInput {
  * Trigger Matrix:
  *   - SUBMITTED_FOR_VERIFICATION -> active VERIFIER users for companyId (/verify)
  *   - VERIFIED_FOR_APPROVAL      -> active APPROVER users for companyId (/approvals)
- *   - APPROVED / HELD / REJECTED -> entry creator + active PREPARER users for companyId (/payments)
+ *   - APPROVED                   -> active PREPARER (/payments) and VERIFIER (/tracker) users
+ *   - HELD / REJECTED            -> active PREPARER users for companyId (/payments)
+ * The acting user is never notified.
  */
 export async function dispatchWorkflowNotification(
   input: DispatchWorkflowNotificationInput
@@ -78,7 +80,7 @@ export async function dispatchWorkflowNotification(
     const hasCompanyAccess = (p: { id: string; is_admin: boolean }) =>
       p.is_admin || companyUserIds.has(p.id);
 
-    let targetRole: 'VERIFIER' | 'APPROVER' | 'PREPARER';
+    let targetRoles: Array<'VERIFIER' | 'APPROVER' | 'PREPARER'>;
     let targetUrl: string;
     let defaultTitle: string;
     let defaultBody: string;
@@ -93,7 +95,7 @@ export async function dispatchWorkflowNotification(
 
     switch (input.eventType) {
       case 'SUBMITTED_FOR_VERIFICATION':
-        targetRole = 'VERIFIER';
+        targetRoles = ['VERIFIER'];
         targetUrl = highlightSuffix ? `/verify?${highlightSuffix}` : '/verify';
         defaultTitle = `[${companyCode}] Pending Verification`;
         defaultBody = `${input.partyName} · ${formattedAmount} submitted for verification.`;
@@ -101,7 +103,7 @@ export async function dispatchWorkflowNotification(
         actionLabel = 'Verify Bill';
         break;
       case 'VERIFIED_FOR_APPROVAL':
-        targetRole = 'APPROVER';
+        targetRoles = ['APPROVER'];
         targetUrl = highlightSuffix ? `/approvals?${highlightSuffix}` : '/approvals';
         defaultTitle = `[${companyCode}] Ready for Approval`;
         defaultBody = `${input.partyName} · ${formattedAmount} verified and awaiting approval.`;
@@ -109,7 +111,7 @@ export async function dispatchWorkflowNotification(
         actionLabel = 'Review & Approve';
         break;
       case 'APPROVED':
-        targetRole = 'PREPARER';
+        targetRoles = ['PREPARER', 'VERIFIER'];
         targetUrl = highlightSuffix
           ? `/payments?tab=APPROVED&${highlightSuffix}`
           : '/payments?tab=APPROVED';
@@ -119,7 +121,7 @@ export async function dispatchWorkflowNotification(
         actionLabel = 'Ready to Pay';
         break;
       case 'HELD':
-        targetRole = 'PREPARER';
+        targetRoles = ['PREPARER'];
         targetUrl = highlightSuffix
           ? `/payments?tab=ON_HOLD&${highlightSuffix}`
           : '/payments?tab=ON_HOLD';
@@ -129,7 +131,7 @@ export async function dispatchWorkflowNotification(
         actionLabel = 'View Held Bill';
         break;
       case 'REJECTED':
-        targetRole = 'PREPARER';
+        targetRoles = ['PREPARER'];
         targetUrl = highlightSuffix
           ? `/payments?tab=REJECTED&${highlightSuffix}`
           : '/payments?tab=REJECTED';
@@ -150,7 +152,7 @@ export async function dispatchWorkflowNotification(
       .filter(
         (p) =>
           p.id !== input.actorId &&
-          p.role === targetRole &&
+          targetRoles.some((role) => role === p.role) &&
           hasCompanyAccess(p)
       )
       .map((p) => p.id);
@@ -162,10 +164,18 @@ export async function dispatchWorkflowNotification(
       return;
     }
 
+    // /payments is Preparer-only, so Verifiers are sent to the live tracker instead.
+    const verifierIds = new Set(
+      activeProfiles.filter((p) => p.role === 'VERIFIER').map((p) => p.id)
+    );
+    const urlFor = (recipientId: string) =>
+      input.eventType === 'APPROVED' && verifierIds.has(recipientId) ? '/tracker' : targetUrl;
+
     const rowsToInsert = recipientIds.map((recipientId) => ({
       company_id: input.companyId,
       recipient_user_id: recipientId,
       payment_item_id: input.paymentItemId,
+      action_url: urlFor(recipientId),
       event_type: input.eventType,
       title,
       body,
@@ -184,19 +194,24 @@ export async function dispatchWorkflowNotification(
       ? `pd-${input.eventType.toLowerCase()}-${input.paymentItemId}`
       : undefined;
 
-    await Promise.race([
-      sendPushToUsers(recipientIds, {
-        title,
-        body,
-        url: targetUrl,
-        companyCode: companyRes.data?.code || undefined,
-        eventType: input.eventType,
-        priority,
-        actionLabel,
-        tag: pushTag,
-      }),
-      new Promise<void>((resolve) => setTimeout(resolve, 2500)),
-    ]);
+    // One push per destination URL, sent together.
+    await Promise.allSettled(
+      Array.from(new Set(recipientIds.map(urlFor))).map((url) =>
+        sendPushToUsers(
+          recipientIds.filter((id) => urlFor(id) === url),
+          {
+            title,
+            body,
+            url,
+            companyCode: companyRes.data?.code || undefined,
+            eventType: input.eventType,
+            priority,
+            actionLabel: url === '/tracker' ? 'View Status' : actionLabel,
+            tag: pushTag,
+          }
+        )
+      )
+    );
   } catch (err) {
     console.warn('[Notifications] Non-blocking dispatch failed:', err);
   }
@@ -342,19 +357,16 @@ export async function dispatchVendorRequestNotification(params: {
 
     const pushTag = `pd-${params.eventType.toLowerCase()}-${params.vendorRequestId}`;
 
-    await Promise.race([
-      sendPushToUsers(filteredRecipientIds, {
-        title,
-        body,
-        url: targetUrl,
-        companyCode: companyRes.data?.code || undefined,
-        eventType: params.eventType,
-        priority: 'urgent',
-        actionLabel,
-        tag: pushTag,
-      }),
-      new Promise<void>((resolve) => setTimeout(resolve, 2500)),
-    ]);
+    await sendPushToUsers(filteredRecipientIds, {
+      title,
+      body,
+      url: targetUrl,
+      companyCode: companyRes.data?.code || undefined,
+      eventType: params.eventType,
+      priority: 'urgent',
+      actionLabel,
+      tag: pushTag,
+    });
   } catch (err) {
     console.warn('[Notifications] Non-blocking vendor request dispatch failed:', err);
   }

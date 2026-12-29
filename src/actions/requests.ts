@@ -169,18 +169,15 @@ async function sendDirectRequestNotifications(params: {
       console.warn('[RequestNotifications] Insert error:', insertError.message);
     }
 
-    await Promise.race([
-      sendPushToUsers(uniqueRecipients, {
-        title: params.title,
-        body: params.body,
-        url: params.pushUrl,
-        companyCode: params.companyCode,
-        eventType: params.eventType,
-        priority: params.priority,
-        actionLabel: params.actionLabel,
-      }),
-      new Promise<void>((resolve) => setTimeout(resolve, 2500)),
-    ]);
+    await sendPushToUsers(uniqueRecipients, {
+      title: params.title,
+      body: params.body,
+      url: params.pushUrl,
+      companyCode: params.companyCode,
+      eventType: params.eventType,
+      priority: params.priority,
+      actionLabel: params.actionLabel,
+    });
   } catch (err) {
     console.warn('[RequestNotifications] Non-blocking notification error:', err);
   }

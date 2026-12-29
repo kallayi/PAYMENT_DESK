@@ -1,8 +1,8 @@
-// Payment Desk Lightweight PWA Service Worker (v11 — 3D glossy squircle push icons)
+// Payment Desk Lightweight PWA Service Worker (v12 — reliable click-through on desktop)
 // No aggressive HTML caching (preserves Next.js SSR & auth isolation).
 // Handles Web Push workflow notifications and deep-link navigation.
 
-const CACHE_NAME = 'payment-desk-static-v11';
+const CACHE_NAME = 'payment-desk-static-v12';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -182,7 +182,10 @@ self.addEventListener('notificationclick', (event) => {
         if ('focus' in client) {
           client.focus();
           if ('navigate' in client) {
-            return client.navigate(targetUrl);
+            // navigate() rejects for a tab this worker does not control.
+            return client
+              .navigate(targetUrl)
+              .catch(() => self.clients.openWindow(targetUrl));
           }
           return client;
         }
