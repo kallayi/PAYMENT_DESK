@@ -96,12 +96,20 @@ export async function showDesktopNotification({
   body,
   url,
   companyCode,
+  notificationId,
+  paymentItemId,
+  paymentRequestId,
+  vendorRequestId,
 }: {
   tag: string;
   title: string;
   body: string;
   url: string;
   companyCode: string;
+  notificationId?: string | null;
+  paymentItemId?: string | null;
+  paymentRequestId?: string | null;
+  vendorRequestId?: string | null;
 }): Promise<boolean> {
   if (!('Notification' in window) || window.Notification.permission !== 'granted') return false;
 
@@ -112,7 +120,14 @@ export async function showDesktopNotification({
       companyCode === 'VINMORE'
         ? '/notif-icon-vinmore.png?v=2'
         : '/notif-icon-indfurn.png?v=2',
-    data: { url, action_url: url },
+    data: {
+      url,
+      action_url: url,
+      notificationId: notificationId ?? tag,
+      paymentItemId: paymentItemId ?? null,
+      paymentRequestId: paymentRequestId ?? null,
+      vendorRequestId: vendorRequestId ?? null,
+    },
   };
 
   try {

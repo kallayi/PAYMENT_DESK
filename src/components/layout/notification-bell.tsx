@@ -46,6 +46,7 @@ interface NotificationBellProps {
   isAdmin?: boolean;
   initialNotifications: Notification[];
   initialUnreadCount: number;
+  initialUnreadIds?: string[];
   allowedCompanies?: Company[];
   activeCompanyId?: string | null;
 }
@@ -502,12 +503,54 @@ export function PushOptInBanner() {
   );
 }
 
+/**
+ * Synchronize both the PWA launcher icon badge (Badge API) and the Service Worker's
+ * active OS notification tray so resolved notifications disappear immediately across devices.
+ */
+function syncAppBadgeAndServiceWorker(
+  unreadCount: number,
+  activeUnreadIds: string[]
+): void {
+  if (typeof navigator === 'undefined') return;
+  const safeCount = Number.isFinite(unreadCount) ? Math.max(0, Math.floor(unreadCount)) : 0;
+  const nav = navigator as Navigator & {
+    setAppBadge?: (count?: number) => Promise<void>;
+    clearAppBadge?: () => Promise<void>;
+  };
+
+  if (safeCount > 0) {
+    if (typeof nav.setAppBadge === 'function') {
+      void nav.setAppBadge(safeCount).catch(() => { });
+    }
+  } else if (typeof nav.clearAppBadge === 'function') {
+    void nav.clearAppBadge().catch(() => { });
+  }
+
+  if ('serviceWorker' in navigator) {
+    const message = {
+      type: 'SYNC_NOTIFICATIONS',
+      unreadCount: safeCount,
+      activeUnreadIds,
+    };
+    if (navigator.serviceWorker.controller) {
+      navigator.serviceWorker.controller.postMessage(message);
+    } else {
+      void navigator.serviceWorker.ready
+        .then((reg) => {
+          reg.active?.postMessage(message);
+        })
+        .catch(() => { });
+    }
+  }
+}
+
 export function NotificationBell({
   userId,
   userRole,
   isAdmin = false,
   initialNotifications,
   initialUnreadCount,
+  initialUnreadIds,
   allowedCompanies = [],
   activeCompanyId = null,
 }: NotificationBellProps) {
@@ -532,6 +575,12 @@ export function NotificationBell({
     sanitizeNotificationsForUser(initialNotifications)
   );
   const [unreadCount, setUnreadCount] = React.useState<number>(initialUnreadCount);
+  const [activeUnreadIds, setActiveUnreadIds] = React.useState<string[]>(() =>
+    initialUnreadIds ??
+    sanitizeNotificationsForUser(initialNotifications)
+      .filter((n) => !n.is_read)
+      .map((n) => n.id)
+  );
   const [isMarkingAll, setIsMarkingAll] = React.useState<boolean>(false);
 
   const companyById = React.useMemo(
@@ -558,6 +607,14 @@ export function NotificationBell({
     sanitizeNotificationsForUser(initialNotifications)
   );
   const unreadCountRef = React.useRef<number>(initialUnreadCount);
+  const activeUnreadIdsRef = React.useRef<string[]>(
+    initialUnreadIds ??
+      sanitizeNotificationsForUser(initialNotifications)
+        .filter((n) => !n.is_read)
+        .map((n) => n.id)
+  );
+  const pollNowRef = React.useRef<(() => Promise<void>) | null>(null);
+  const reconcileTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Everything already on screen at page load counts as seen, so a refresh never re-announces it.
   const [seenIds] = React.useState(() => new Set(initialNotifications.map((n) => n.id)));
@@ -617,6 +674,10 @@ export function NotificationBell({
             body: n.body,
             url: resolveNotificationTargetUrl(n, userRole, isAdmin),
             companyCode,
+            notificationId: n.id,
+            paymentItemId: n.payment_item_id || null,
+            paymentRequestId: n.payment_request_id || null,
+            vendorRequestId: n.vendor_request_id || null,
           });
         });
 
@@ -632,13 +693,28 @@ export function NotificationBell({
   }, []);
 
   React.useEffect(() => {
-    const list = applyLocalReads(sanitizeNotificationsForUser(initialNotifications));
+    const sanitized = sanitizeNotificationsForUser(initialNotifications);
+    const list = applyLocalReads(sanitized);
+    const rawUnreadIds =
+      initialUnreadIds ?? sanitized.filter((n) => !n.is_read).map((n) => n.id);
+    const staleLocal = rawUnreadIds.filter((id) => locallyReadIds.has(id)).length;
+    const nextUnreadIds = rawUnreadIds.filter((id) => !locallyReadIds.has(id));
+    const nextUnreadCount = Math.max(0, initialUnreadCount - staleLocal);
+
+    notificationsRef.current = list;
+    unreadCountRef.current = nextUnreadCount;
+    activeUnreadIdsRef.current = nextUnreadIds;
+
     setNotifications(list);
-    setUnreadCount(initialUnreadCount);
+    setUnreadCount(nextUnreadCount);
+    setActiveUnreadIds(nextUnreadIds);
+    syncAppBadgeAndServiceWorker(nextUnreadCount, nextUnreadIds);
     announceNewNotifications(list);
   }, [
     initialNotifications,
     initialUnreadCount,
+    initialUnreadIds,
+    locallyReadIds,
     sanitizeNotificationsForUser,
     applyLocalReads,
     announceNewNotifications,
@@ -655,7 +731,7 @@ export function NotificationBell({
     const supabase = createClient();
     let isDisposed = false;
     let inFlight = false;
-    let lastPollAt = Date.now();
+    let lastPollAt = 0;
 
     const poll = async () => {
       if (inFlight) return;
@@ -664,32 +740,46 @@ export function NotificationBell({
       try {
         let listQuery = supabase
           .from('notifications')
-          .select('*')
+          .select(
+            'id, company_id, recipient_user_id, payment_item_id, payment_request_id, vendor_request_id, action_url, event_type, title, body, is_read, created_at'
+          )
           .eq('recipient_user_id', userId);
-        let countQuery = supabase
+        let unreadQuery = supabase
           .from('notifications')
-          .select('id', { count: 'exact', head: true })
+          .select('id', { count: 'exact' })
           .eq('recipient_user_id', userId)
           .eq('is_read', false);
         if (isRestrictedApprover) {
           listQuery = listQuery.in('event_type', ADMIN_APPROVER_ALLOWED_EVENT_LIST);
-          countQuery = countQuery.in('event_type', ADMIN_APPROVER_ALLOWED_EVENT_LIST);
+          unreadQuery = unreadQuery.in('event_type', ADMIN_APPROVER_ALLOWED_EVENT_LIST);
         }
 
-        const [listRes, countRes] = await Promise.all([
+        const [listRes, unreadRes] = await Promise.all([
           listQuery.order('created_at', { ascending: false }).limit(25),
-          countQuery,
+          unreadQuery.order('created_at', { ascending: false }).limit(200),
         ]);
-        if (isDisposed || listRes.error || countRes.error) return;
+        if (isDisposed || listRes.error || unreadRes.error) return;
 
         const rows = (listRes.data || []) as Notification[];
-        const staleUnread = rows.filter((n) => !n.is_read && locallyReadIds.has(n.id)).length;
+        const serverUnreadIds = (unreadRes.data || []).map((row) => row.id);
+        const staleUnread = serverUnreadIds.filter((id) => locallyReadIds.has(id)).length;
+        const nextUnreadIds = serverUnreadIds.filter((id) => !locallyReadIds.has(id));
+        const nextUnreadCount = Math.max(0, (unreadRes.count || 0) - staleUnread);
         const list = applyLocalReads(rows);
         list.forEach((n) => {
           if (n.is_read) toast.dismiss(notificationPopupId(n.id));
         });
+
+        notificationsRef.current = list;
+        unreadCountRef.current = nextUnreadCount;
+        activeUnreadIdsRef.current = nextUnreadIds;
+
         setNotifications(list);
-        setUnreadCount(Math.max(0, (countRes.count || 0) - staleUnread));
+        setUnreadCount(nextUnreadCount);
+        setActiveUnreadIds(nextUnreadIds);
+        // Always sync badge & SW tray on every fetch — even when unreadCount stays 0 —
+        // so pushes received and resolved while the phone was locked are immediately cleared.
+        syncAppBadgeAndServiceWorker(nextUnreadCount, nextUnreadIds);
         announceNewNotifications(list);
       } catch (err) {
         console.warn('[Notifications] Poll failed:', err);
@@ -698,23 +788,35 @@ export function NotificationBell({
       }
     };
 
+    pollNowRef.current = poll;
+
     const interval = window.setInterval(() => {
       const gap = document.visibilityState === 'visible' ? POLL_VISIBLE_MS : POLL_HIDDEN_MS;
       if (Date.now() - lastPollAt >= gap - 1000) void poll();
     }, POLL_VISIBLE_MS);
 
     const handleResume = () => {
-      if (document.visibilityState === 'visible' && Date.now() - lastPollAt > 3000) void poll();
+      if (document.visibilityState === 'visible' && Date.now() - lastPollAt > 1000) {
+        void poll();
+      }
+    };
+    const handlePageShow = () => {
+      if (document.visibilityState === 'visible') {
+        void poll();
+      }
     };
     window.addEventListener('focus', handleResume);
     window.addEventListener('online', handleResume);
+    window.addEventListener('pageshow', handlePageShow);
     document.addEventListener('visibilitychange', handleResume);
 
     return () => {
       isDisposed = true;
+      pollNowRef.current = null;
       window.clearInterval(interval);
       window.removeEventListener('focus', handleResume);
       window.removeEventListener('online', handleResume);
+      window.removeEventListener('pageshow', handlePageShow);
       document.removeEventListener('visibilitychange', handleResume);
     };
   }, [
@@ -733,6 +835,10 @@ export function NotificationBell({
     unreadCountRef.current = unreadCount;
   }, [unreadCount]);
 
+  React.useEffect(() => {
+    activeUnreadIdsRef.current = activeUnreadIds;
+  }, [activeUnreadIds]);
+
   const visibleNotifications = React.useMemo(
     () =>
       viewFilter === 'unread'
@@ -741,25 +847,25 @@ export function NotificationBell({
     [notifications, viewFilter]
   );
 
-  // Keep PWA app icon badge synchronized with live unread count
+  // Keep PWA app icon badge & Service Worker notification tray synchronized with live state
   React.useEffect(() => {
-    if (typeof navigator === 'undefined') return;
-    const nav = navigator as Navigator & {
-      setAppBadge?: (count?: number) => Promise<void>;
-      clearAppBadge?: () => Promise<void>;
-    };
-    if (unreadCount > 0) {
-      if (typeof nav.setAppBadge === 'function') {
-        void nav.setAppBadge(unreadCount).catch(() => { });
-      }
-    } else if (typeof nav.clearAppBadge === 'function') {
-      void nav.clearAppBadge().catch(() => { });
-    }
-  }, [unreadCount]);
+    syncAppBadgeAndServiceWorker(unreadCount, activeUnreadIds);
+  }, [unreadCount, activeUnreadIds]);
 
-  // Lightweight Supabase Realtime subscription for live unread inserts & auto-resolutions
+  // Lightweight Supabase Realtime subscription for live INSERT, UPDATE & DELETE cross-device sync
   React.useEffect(() => {
     const supabase = createClient();
+
+    const scheduleExactReconcile = () => {
+      if (reconcileTimerRef.current) {
+        clearTimeout(reconcileTimerRef.current);
+      }
+      reconcileTimerRef.current = setTimeout(() => {
+        reconcileTimerRef.current = null;
+        void pollNowRef.current?.();
+      }, 400);
+    };
+
     const channel = supabase
       .channel(`notifications-live-${userId}`)
       .on(
@@ -783,11 +889,20 @@ export function NotificationBell({
           }
           const alreadyExists = notificationsRef.current.some((n) => n.id === newNotif.id);
           if (!alreadyExists) {
-            setNotifications((prev) =>
-              prev.some((n) => n.id === newNotif.id) ? prev : [newNotif, ...prev].slice(0, 25)
-            );
-            if (!newNotif.is_read) {
-              setUnreadCount((prev) => prev + 1);
+            const nextList = [newNotif, ...notificationsRef.current].slice(0, 25);
+            notificationsRef.current = nextList;
+            setNotifications(nextList);
+
+            if (!newNotif.is_read && !locallyReadIds.has(newNotif.id)) {
+              const nextActiveIds = activeUnreadIdsRef.current.includes(newNotif.id)
+                ? activeUnreadIdsRef.current
+                : [newNotif.id, ...activeUnreadIdsRef.current];
+              const nextCount = unreadCountRef.current + 1;
+              activeUnreadIdsRef.current = nextActiveIds;
+              unreadCountRef.current = nextCount;
+              setActiveUnreadIds(nextActiveIds);
+              setUnreadCount(nextCount);
+              syncAppBadgeAndServiceWorker(nextCount, nextActiveIds);
             }
           }
           announceNewNotifications([newNotif]);
@@ -818,48 +933,102 @@ export function NotificationBell({
           }
 
           const prevItem = notificationsRef.current.find((n) => n.id === updatedNotif.id);
-          const wasUnreadLocally = prevItem
-            ? !prevItem.is_read
-            : oldNotif?.is_read !== true;
+          const wasInActiveUnread = activeUnreadIdsRef.current.includes(updatedNotif.id);
+          const wasUnreadLocally =
+            wasInActiveUnread ||
+            (prevItem ? !prevItem.is_read : oldNotif?.is_read === false);
 
-          let nextUnreadEstimate = unreadCountRef.current;
-          if (updatedNotif.is_read && wasUnreadLocally) {
-            nextUnreadEstimate = Math.max(0, nextUnreadEstimate - 1);
-            setUnreadCount((prev) => Math.max(0, prev - 1));
-          } else if (!updatedNotif.is_read && prevItem?.is_read) {
-            nextUnreadEstimate = nextUnreadEstimate + 1;
-            setUnreadCount((prev) => prev + 1);
-          }
-
-          setNotifications((prev) =>
-            prev.map((n) => (n.id === updatedNotif.id ? { ...n, ...updatedNotif } : n))
-          );
+          let nextUnreadCount = unreadCountRef.current;
+          let nextActiveIds = activeUnreadIdsRef.current;
 
           if (updatedNotif.is_read) {
+            if (wasInActiveUnread) {
+              nextActiveIds = activeUnreadIdsRef.current.filter(
+                (id) => id !== updatedNotif.id
+              );
+            }
+            if (wasUnreadLocally) {
+              nextUnreadCount = Math.max(0, unreadCountRef.current - 1);
+            }
             toast.dismiss(notificationPopupId(updatedNotif.id));
+          } else if (!wasInActiveUnread && !locallyReadIds.has(updatedNotif.id)) {
+            nextActiveIds = [updatedNotif.id, ...activeUnreadIdsRef.current];
+            nextUnreadCount = unreadCountRef.current + 1;
           }
 
+          const nextList = notificationsRef.current.map((n) =>
+            n.id === updatedNotif.id ? { ...n, ...updatedNotif } : n
+          );
+          notificationsRef.current = nextList;
+          unreadCountRef.current = nextUnreadCount;
+          activeUnreadIdsRef.current = nextActiveIds;
+
+          setNotifications(nextList);
+          setUnreadCount(nextUnreadCount);
+          setActiveUnreadIds(nextActiveIds);
+          syncAppBadgeAndServiceWorker(nextUnreadCount, nextActiveIds);
+          scheduleExactReconcile();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'DELETE',
+          schema: 'public',
+          table: 'notifications',
+          filter: `recipient_user_id=eq.${userId}`,
+        },
+        (payload) => {
+          const deletedNotif = payload.old as Partial<Notification> | undefined;
+          if (!deletedNotif?.id) return;
           if (
-            updatedNotif.is_read &&
-            typeof navigator !== 'undefined' &&
-            navigator.serviceWorker?.controller
+            deletedNotif.event_type &&
+            !isNotificationAllowedForProfile(
+              { role: userRole, is_admin: isAdmin },
+              deletedNotif.event_type
+            )
           ) {
-            navigator.serviceWorker.controller.postMessage({
-              type: 'CLOSE_RESOLVED_NOTIFICATIONS',
-              paymentItemId: updatedNotif.payment_item_id || null,
-              paymentRequestId: updatedNotif.payment_request_id || null,
-              vendorRequestId: updatedNotif.vendor_request_id || null,
-              clearAll: nextUnreadEstimate === 0,
-            });
+            return;
           }
+
+          const wasInActiveUnread = activeUnreadIdsRef.current.includes(deletedNotif.id);
+          const prevItem = notificationsRef.current.find((n) => n.id === deletedNotif.id);
+          const wasUnreadLocally =
+            wasInActiveUnread ||
+            (prevItem ? !prevItem.is_read : deletedNotif.is_read === false);
+
+          const nextList = notificationsRef.current.filter(
+            (n) => n.id !== deletedNotif.id
+          );
+          const nextActiveIds = wasInActiveUnread
+            ? activeUnreadIdsRef.current.filter((id) => id !== deletedNotif.id)
+            : activeUnreadIdsRef.current;
+          const nextUnreadCount = wasUnreadLocally
+            ? Math.max(0, unreadCountRef.current - 1)
+            : unreadCountRef.current;
+
+          notificationsRef.current = nextList;
+          unreadCountRef.current = nextUnreadCount;
+          activeUnreadIdsRef.current = nextActiveIds;
+
+          setNotifications(nextList);
+          setUnreadCount(nextUnreadCount);
+          setActiveUnreadIds(nextActiveIds);
+          toast.dismiss(notificationPopupId(deletedNotif.id));
+          syncAppBadgeAndServiceWorker(nextUnreadCount, nextActiveIds);
+          scheduleExactReconcile();
         }
       )
       .subscribe();
 
     return () => {
+      if (reconcileTimerRef.current) {
+        clearTimeout(reconcileTimerRef.current);
+        reconcileTimerRef.current = null;
+      }
       void supabase.removeChannel(channel);
     };
-  }, [userId, userRole, isAdmin, router, announceNewNotifications]);
+  }, [userId, userRole, isAdmin, router, locallyReadIds, announceNewNotifications]);
 
   // Close popover when clicking outside
   React.useEffect(() => {
@@ -932,10 +1101,19 @@ export function NotificationBell({
 
     if (!current.is_read && !locallyReadIds.has(item.id)) {
       locallyReadIds.add(item.id);
-      setNotifications((prev) =>
-        prev.map((n) => (n.id === item.id ? { ...n, is_read: true } : n))
+      const nextList = notificationsRef.current.map((n) =>
+        n.id === item.id ? { ...n, is_read: true } : n
       );
-      setUnreadCount((prev) => Math.max(0, prev - 1));
+      const nextUnreadCount = Math.max(0, unreadCountRef.current - 1);
+      const nextActiveIds = activeUnreadIdsRef.current.filter((id) => id !== item.id);
+      notificationsRef.current = nextList;
+      unreadCountRef.current = nextUnreadCount;
+      activeUnreadIdsRef.current = nextActiveIds;
+
+      setNotifications(nextList);
+      setUnreadCount(nextUnreadCount);
+      setActiveUnreadIds(nextActiveIds);
+      syncAppBadgeAndServiceWorker(nextUnreadCount, nextActiveIds);
       void markNotificationRead(item.id);
     }
 
@@ -1036,19 +1214,36 @@ export function NotificationBell({
 
     const prevNotifs = notifications;
     const prevCount = unreadCount;
-    const newlyReadIds = prevNotifs.filter((n) => !n.is_read).map((n) => n.id);
+    const prevActiveIds = activeUnreadIds;
+    const newlyReadIds = Array.from(
+      new Set([
+        ...prevNotifs.filter((n) => !n.is_read).map((n) => n.id),
+        ...prevActiveIds,
+      ])
+    );
     newlyReadIds.forEach((id) => {
       locallyReadIds.add(id);
       toast.dismiss(notificationPopupId(id));
     });
     const rollback = () => {
       newlyReadIds.forEach((id) => locallyReadIds.delete(id));
+      notificationsRef.current = prevNotifs;
+      unreadCountRef.current = prevCount;
+      activeUnreadIdsRef.current = prevActiveIds;
       setNotifications(prevNotifs);
       setUnreadCount(prevCount);
+      setActiveUnreadIds(prevActiveIds);
+      syncAppBadgeAndServiceWorker(prevCount, prevActiveIds);
     };
 
-    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    const nextList = prevNotifs.map((n) => ({ ...n, is_read: true }));
+    notificationsRef.current = nextList;
+    unreadCountRef.current = 0;
+    activeUnreadIdsRef.current = [];
+    setNotifications(nextList);
     setUnreadCount(0);
+    setActiveUnreadIds([]);
+    syncAppBadgeAndServiceWorker(0, []);
     setIsMarkingAll(true);
 
     try {
@@ -1125,7 +1320,8 @@ export function NotificationBell({
               <button
                 type="button"
                 onClick={() => setIsOpen(false)}
-                className="p-1 text-slate-400 hover:text-slate-700 rounded"
+                aria-label="Close notifications"
+                className="p-1 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>

@@ -151,11 +151,18 @@ export async function checkAndDispatchDueReminders(
           is_read: false,
         }));
 
-        const { error: insertError } = await admin
+        const { data: insertedRows, error: insertError } = await admin
           .from('notifications')
-          .insert(notificationRows);
+          .insert(notificationRows)
+          .select('id, recipient_user_id');
 
         if (!insertError) {
+          const notificationIdsByUser: Record<string, string> = {};
+          for (const row of insertedRows || []) {
+            if (row.recipient_user_id && row.id) {
+              notificationIdsByUser[row.recipient_user_id] = row.id;
+            }
+          }
           dispatchedCount += 1;
           await sendPushToUsers(recipientIds, {
             title,
@@ -165,6 +172,7 @@ export async function checkAndDispatchDueReminders(
             eventType: 'REMINDER_DUE',
             priority: 'normal',
             actionLabel: 'Open Reminders',
+            notificationIdsByUser,
           });
         }
       }

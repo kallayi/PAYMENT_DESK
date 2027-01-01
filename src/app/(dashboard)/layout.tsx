@@ -103,9 +103,9 @@ export default async function DashboardLayout({
     .select('*')
     .eq('recipient_user_id', user.id);
 
-  let unreadCountQuery = supabase
+  let unreadIdsQuery = supabase
     .from('notifications')
-    .select('id', { count: 'exact', head: true })
+    .select('id', { count: 'exact' })
     .eq('recipient_user_id', user.id)
     .eq('is_read', false);
 
@@ -114,7 +114,7 @@ export default async function DashboardLayout({
       'event_type',
       ADMIN_APPROVER_ALLOWED_EVENT_LIST
     );
-    unreadCountQuery = unreadCountQuery.in(
+    unreadIdsQuery = unreadIdsQuery.in(
       'event_type',
       ADMIN_APPROVER_ALLOWED_EVENT_LIST
     );
@@ -124,12 +124,16 @@ export default async function DashboardLayout({
     .order('created_at', { ascending: false })
     .limit(25);
 
+  const unreadIdsOrderedQuery = unreadIdsQuery
+    .order('created_at', { ascending: false })
+    .limit(200);
+
   const [countRes, reqCountRes, vendorCountRes, notifRes, unreadRes] = await Promise.all([
     countQuery,
     reqCountQuery,
     vendorCountQuery ?? Promise.resolve({ count: 0, error: null }),
     notificationsListQuery,
-    unreadCountQuery,
+    unreadIdsOrderedQuery,
   ]);
 
   const pendingCount = countRes.count || 0;
@@ -137,6 +141,7 @@ export default async function DashboardLayout({
   const pendingVendorCount = vendorCountRes.error ? 0 : vendorCountRes.count || 0;
   const initialNotifications = (notifRes.data || []) as Notification[];
   const initialUnreadCount = unreadRes.count || 0;
+  const initialUnreadIds = (unreadRes.data || []).map((row) => row.id);
 
   return (
     <AppShell
@@ -148,6 +153,7 @@ export default async function DashboardLayout({
       activeCompany={activeCompany}
       initialNotifications={initialNotifications}
       initialUnreadCount={initialUnreadCount}
+      initialUnreadIds={initialUnreadIds}
     >
       {children}
     </AppShell>

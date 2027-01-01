@@ -44,6 +44,7 @@ interface AppShellProps {
   activeCompany?: Company | null;
   initialNotifications?: Notification[];
   initialUnreadCount?: number;
+  initialUnreadIds?: string[];
   children: React.ReactNode;
 }
 
@@ -278,6 +279,7 @@ export function AppShell({
   activeCompany = null,
   initialNotifications = [],
   initialUnreadCount = 0,
+  initialUnreadIds,
   children,
 }: AppShellProps) {
   const pathname = usePathname();
@@ -426,6 +428,7 @@ export function AppShell({
               isAdmin={profile.is_admin}
               initialNotifications={initialNotifications}
               initialUnreadCount={initialUnreadCount}
+              initialUnreadIds={initialUnreadIds}
               allowedCompanies={allowedCompanies}
               activeCompanyId={activeCompany?.id}
             />

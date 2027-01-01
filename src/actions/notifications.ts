@@ -371,25 +371,37 @@ export async function sendManualAlert(input: {
     };
   }
 
-  const { error: insertError } = await admin.from('notifications').insert(
-    recipientIds.map((recipientId) => ({
-      company_id: company.id,
-      recipient_user_id: recipientId,
-      payment_item_id:
-        (targetStage === 'VERIFIER' || targetStage === 'APPROVER_APPROVAL') && items.length === 1
-          ? items[0].id
-          : null,
-      action_url: alert.actionUrl,
-      event_type: alert.eventType,
-      title: alert.title,
-      body: alert.body,
-      is_read: false,
-    }))
-  );
+  const singleItemId =
+    (targetStage === 'VERIFIER' || targetStage === 'APPROVER_APPROVAL') && items.length === 1
+      ? items[0].id
+      : null;
+
+  const { data: insertedRows, error: insertError } = await admin
+    .from('notifications')
+    .insert(
+      recipientIds.map((recipientId) => ({
+        company_id: company.id,
+        recipient_user_id: recipientId,
+        payment_item_id: singleItemId,
+        action_url: alert.actionUrl,
+        event_type: alert.eventType,
+        title: alert.title,
+        body: alert.body,
+        is_read: false,
+      }))
+    )
+    .select('id, recipient_user_id');
 
   if (insertError) {
     await releaseNudgeSlot(admin, claim.marker.id);
     return { success: false, error: 'Could not save the alert. Please try again.' };
+  }
+
+  const notificationIdsByUser: Record<string, string> = {};
+  for (const row of insertedRows || []) {
+    if (row.recipient_user_id && row.id) {
+      notificationIdsByUser[row.recipient_user_id] = row.id;
+    }
   }
 
   if (targetStage === 'ACCOUNTS_OTP_DONE') {
@@ -408,6 +420,8 @@ export async function sendManualAlert(input: {
     eventType: alert.eventType,
     priority: 'urgent',
     actionLabel: alert.actionLabel,
+    paymentItemId: singleItemId,
+    notificationIdsByUser,
   });
 
   return {

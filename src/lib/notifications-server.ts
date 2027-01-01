@@ -182,12 +182,20 @@ export async function dispatchWorkflowNotification(
       is_read: false,
     }));
 
-    const { error: insertError } = await admin
+    const { data: insertedRows, error: insertError } = await admin
       .from('notifications')
-      .insert(rowsToInsert);
+      .insert(rowsToInsert)
+      .select('id, recipient_user_id');
 
     if (insertError) {
       console.warn('[Notifications] Insert error:', insertError.message);
+    }
+
+    const notificationIdsByUser: Record<string, string> = {};
+    for (const row of insertedRows || []) {
+      if (row.recipient_user_id && row.id) {
+        notificationIdsByUser[row.recipient_user_id] = row.id;
+      }
     }
 
     const pushTag = input.paymentItemId
@@ -208,6 +216,8 @@ export async function dispatchWorkflowNotification(
             priority,
             actionLabel: url === '/tracker' ? 'View Status' : actionLabel,
             tag: pushTag,
+            paymentItemId: input.paymentItemId,
+            notificationIdsByUser,
           }
         )
       )
@@ -347,12 +357,20 @@ export async function dispatchVendorRequestNotification(params: {
       is_read: false,
     }));
 
-    const { error: insertError } = await admin
+    const { data: insertedRows, error: insertError } = await admin
       .from('notifications')
-      .insert(rowsToInsert);
+      .insert(rowsToInsert)
+      .select('id, recipient_user_id');
 
     if (insertError) {
       console.warn('[Notifications] Vendor request insert error:', insertError.message);
+    }
+
+    const notificationIdsByUser: Record<string, string> = {};
+    for (const row of insertedRows || []) {
+      if (row.recipient_user_id && row.id) {
+        notificationIdsByUser[row.recipient_user_id] = row.id;
+      }
     }
 
     const pushTag = `pd-${params.eventType.toLowerCase()}-${params.vendorRequestId}`;
@@ -366,6 +384,8 @@ export async function dispatchVendorRequestNotification(params: {
       priority: 'urgent',
       actionLabel,
       tag: pushTag,
+      vendorRequestId: params.vendorRequestId,
+      notificationIdsByUser,
     });
   } catch (err) {
     console.warn('[Notifications] Non-blocking vendor request dispatch failed:', err);
@@ -383,6 +403,7 @@ export async function resolveActionNotifications(params: {
   paymentItemIds?: string[];
   paymentRequestIds?: string[];
   vendorRequestIds?: string[];
+  onlyStageLevelNullItem?: boolean;
   clearAllCompanyForEvents?: boolean;
   actionUrlContains?: string;
 }): Promise<void> {
@@ -422,6 +443,8 @@ export async function resolveActionNotifications(params: {
       query = query.in('vendor_request_id', cleanVendorRequestIds);
     } else if (urlFragment) {
       query = query.ilike('action_url', `%${urlFragment}%`);
+    } else if (params.onlyStageLevelNullItem === true) {
+      query = query.is('payment_item_id', null);
     } else if (params.clearAllCompanyForEvents === true) {
       // Clears all matching unread event_type rows for params.companyId
     } else {
@@ -434,5 +457,82 @@ export async function resolveActionNotifications(params: {
     }
   } catch (err) {
     console.warn('[Notifications] Non-blocking resolution failed:', err);
+  }
+}
+
+export type ResolvablePaymentStage =
+  | 'PENDING_VERIFICATION'
+  | 'PENDING_APPROVAL'
+  | 'APPROVED';
+
+/**
+ * Checks whether any payment_items remain in `stage` for `companyId` using the
+ * service-role admin client (so RLS never skews counts or blocks resolving notifications
+ * across affected users). When the queue reaches 0, marks unread stage-level nudge
+ * notifications (`payment_item_id IS NULL`) for that stage/company as read.
+ */
+export async function resolveStageNotificationsIfQueueEmpty(params: {
+  companyId: string;
+  stage: ResolvablePaymentStage;
+}): Promise<void> {
+  try {
+    if (!process.env.SUPABASE_SERVICE_ROLE_KEY || !params.companyId) {
+      return;
+    }
+
+    const admin = createAdminClient();
+    const { count, error } = await admin
+      .from('payment_items')
+      .select('id', { count: 'exact', head: true })
+      .eq('company_id', params.companyId)
+      .eq('status', params.stage);
+
+    if (error) {
+      console.warn(
+        `[Notifications] Stage count check failed for ${params.stage}:`,
+        error.message
+      );
+      return;
+    }
+
+    if (count !== 0) {
+      return;
+    }
+
+    switch (params.stage) {
+      case 'PENDING_VERIFICATION':
+        await resolveActionNotifications({
+          companyId: params.companyId,
+          eventTypes: ['SUBMITTED_FOR_VERIFICATION'],
+          onlyStageLevelNullItem: true,
+        });
+        break;
+      case 'PENDING_APPROVAL':
+        await resolveActionNotifications({
+          companyId: params.companyId,
+          eventTypes: ['VERIFIED_FOR_APPROVAL'],
+          onlyStageLevelNullItem: true,
+        });
+        break;
+      case 'APPROVED':
+        await Promise.all([
+          resolveActionNotifications({
+            companyId: params.companyId,
+            eventTypes: ['BANK_OTP_READY', 'BANK_OTP_RELEASED'],
+            clearAllCompanyForEvents: true,
+          }),
+          resolveActionNotifications({
+            companyId: params.companyId,
+            eventTypes: ['APPROVED'],
+            onlyStageLevelNullItem: true,
+          }),
+        ]);
+        break;
+    }
+  } catch (err) {
+    console.warn(
+      `[Notifications] Non-blocking stage queue cleanup failed for ${params.stage}:`,
+      err
+    );
   }
 }

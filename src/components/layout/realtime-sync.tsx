@@ -16,15 +16,34 @@ type RealtimeChannelStatus =
   | 'CHANNEL_ERROR'
   | 'CLOSED';
 
-function isAnyDialogOpen(): boolean {
+const RESUME_HIDDEN_THRESHOLD_MS = 8000;
+const RESUME_REFRESH_THROTTLE_MS = 8000;
+
+function isUserBusyInteracting(): boolean {
   if (typeof document === 'undefined') return false;
-  return Boolean(document.querySelector('[role="dialog"], dialog[open]'));
+  if (document.querySelector('[role="dialog"], dialog[open]')) {
+    return true;
+  }
+  const active = document.activeElement;
+  if (active instanceof HTMLElement) {
+    const tag = active.tagName;
+    if (
+      tag === 'INPUT' ||
+      tag === 'TEXTAREA' ||
+      tag === 'SELECT' ||
+      active.isContentEditable
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
  * Listens for live changes across payment_items, payment_batches, payment_requests,
- * and company_banks scoped to the active company, plus online/visibility resume
- * triggers, automatic reconnect, and degraded-network fallback heartbeats.
+ * and company_banks scoped to the active company, plus throttled mobile PWA resume
+ * refreshes (visibilitychange after >= 8s hidden or bfcache pageshow), automatic
+ * reconnect, and degraded-network fallback heartbeats.
  */
 export function RealtimeSync({ companyId, userId }: RealtimeSyncProps) {
   const router = useRouter();
@@ -33,12 +52,13 @@ export function RealtimeSync({ companyId, userId }: RealtimeSyncProps) {
 
   const refreshTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hiddenAtRef = React.useRef<number | null>(null);
   const lastResumeRefreshRef = React.useRef<number>(0);
   const statusRef = React.useRef<RealtimeChannelStatus>('INITIAL');
 
   const triggerRefresh = React.useCallback(
-    (options?: { skipIfDialogOpen?: boolean }) => {
-      if (options?.skipIfDialogOpen && isAnyDialogOpen()) {
+    (options?: { skipIfBusy?: boolean }) => {
+      if (options?.skipIfBusy && isUserBusyInteracting()) {
         return;
       }
 
@@ -48,7 +68,7 @@ export function RealtimeSync({ companyId, userId }: RealtimeSyncProps) {
 
       refreshTimerRef.current = setTimeout(() => {
         refreshTimerRef.current = null;
-        if (options?.skipIfDialogOpen && isAnyDialogOpen()) {
+        if (options?.skipIfBusy && isUserBusyInteracting()) {
           return;
         }
         startTransition(() => {
@@ -190,31 +210,70 @@ export function RealtimeSync({ companyId, userId }: RealtimeSyncProps) {
         }
       });
 
-    const handleForegroundResume = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+    const handleVisibilityChange = () => {
+      if (typeof document === 'undefined') return;
+      if (document.visibilityState === 'hidden') {
+        if (hiddenAtRef.current === null) {
+          hiddenAtRef.current = Date.now();
+        }
         return;
       }
-      const now = Date.now();
-      if (now - lastResumeRefreshRef.current < 2500) {
-        return;
-      }
-      lastResumeRefreshRef.current = now;
-      triggerRefresh({ skipIfDialogOpen: true });
 
+      if (document.visibilityState !== 'visible') return;
+
+      const now = Date.now();
+      const hiddenMs =
+        hiddenAtRef.current !== null ? now - hiddenAtRef.current : 0;
+      hiddenAtRef.current = null;
+
+      const socketDisconnected = statusRef.current !== 'SUBSCRIBED';
+      if (socketDisconnected) {
+        scheduleReconnect();
+      }
+
+      const wasHiddenLongEnough = hiddenMs >= RESUME_HIDDEN_THRESHOLD_MS;
+      const throttleElapsed =
+        now - lastResumeRefreshRef.current >= RESUME_REFRESH_THROTTLE_MS;
+
+      if ((wasHiddenLongEnough || socketDisconnected) && throttleElapsed) {
+        lastResumeRefreshRef.current = now;
+        triggerRefresh({ skipIfBusy: true });
+      }
+    };
+
+    const handlePageHide = () => {
+      if (hiddenAtRef.current === null) {
+        hiddenAtRef.current = Date.now();
+      }
+    };
+
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      hiddenAtRef.current = null;
+      const now = Date.now();
+      if (now - lastResumeRefreshRef.current >= RESUME_REFRESH_THROTTLE_MS) {
+        lastResumeRefreshRef.current = now;
+        triggerRefresh({ skipIfBusy: true });
+      }
       if (statusRef.current !== 'SUBSCRIBED') {
         scheduleReconnect();
       }
     };
 
     const handleOnline = () => {
-      handleForegroundResume();
+      const now = Date.now();
+      if (now - lastResumeRefreshRef.current >= 2500) {
+        lastResumeRefreshRef.current = now;
+        triggerRefresh({ skipIfBusy: true });
+      }
       if (statusRef.current !== 'SUBSCRIBED') {
         setReconnectTick((prev) => prev + 1);
       }
     };
 
-    document.addEventListener('visibilitychange', handleForegroundResume);
-    window.addEventListener('focus', handleForegroundResume);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('pageshow', handlePageShow);
     window.addEventListener('online', handleOnline);
 
     // 12s fallback heartbeat when WebSockets are disconnected/blocked
@@ -223,7 +282,7 @@ export function RealtimeSync({ companyId, userId }: RealtimeSyncProps) {
         return;
       }
       if (statusRef.current !== 'SUBSCRIBED') {
-        triggerRefresh({ skipIfDialogOpen: true });
+        triggerRefresh({ skipIfBusy: true });
         scheduleReconnect();
       }
     }, 12000);
@@ -233,7 +292,7 @@ export function RealtimeSync({ companyId, userId }: RealtimeSyncProps) {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
         return;
       }
-      if (!isAnyDialogOpen()) {
+      if (!isUserBusyInteracting()) {
         startTransition(() => {
           router.refresh();
         });
@@ -252,8 +311,9 @@ export function RealtimeSync({ companyId, userId }: RealtimeSyncProps) {
       }
       clearInterval(degradedHeartbeat);
       clearInterval(safetySync);
-      document.removeEventListener('visibilitychange', handleForegroundResume);
-      window.removeEventListener('focus', handleForegroundResume);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('pageshow', handlePageShow);
       window.removeEventListener('online', handleOnline);
       void supabase.removeChannel(channel);
     };

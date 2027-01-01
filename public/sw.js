@@ -1,8 +1,45 @@
-// Payment Desk Lightweight PWA Service Worker (v12 — reliable click-through on desktop)
+// Payment Desk Lightweight PWA Service Worker (v13 — cross-device badge & notification sync)
 // No aggressive HTML caching (preserves Next.js SSR & auth isolation).
-// Handles Web Push workflow notifications and deep-link navigation.
+// Handles Web Push workflow notifications, exact launcher badge sync, and stale tray cleanup.
 
-const CACHE_NAME = 'payment-desk-static-v12';
+const CACHE_NAME = 'payment-desk-static-v13';
+
+function syncAppBadge(count) {
+  if (!self.navigator) return Promise.resolve();
+  const safeCount = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+  if (safeCount > 0) {
+    if (typeof self.navigator.setAppBadge === 'function') {
+      return Promise.resolve(self.navigator.setAppBadge(safeCount)).catch(() => { });
+    }
+  } else if (typeof self.navigator.clearAppBadge === 'function') {
+    return Promise.resolve(self.navigator.clearAppBadge()).catch(() => { });
+  }
+  return Promise.resolve();
+}
+
+function notificationMatchesEntity(notif, entity) {
+  const data = (notif && notif.data) || {};
+  const targetUrl = String(data.action_url || data.url || '');
+  if (entity.paymentItemId) {
+    const id = String(entity.paymentItemId);
+    if (String(data.paymentItemId || '') === id || targetUrl.includes(id)) {
+      return true;
+    }
+  }
+  if (entity.paymentRequestId) {
+    const id = String(entity.paymentRequestId);
+    if (String(data.paymentRequestId || '') === id || targetUrl.includes(id)) {
+      return true;
+    }
+  }
+  if (entity.vendorRequestId) {
+    const id = String(entity.vendorRequestId);
+    if (String(data.vendorRequestId || '') === id || targetUrl.includes(id)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -64,7 +101,7 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
-// Web Push Notification Listener
+// Web Push Notification Listener (ALWAYS calls showNotification — never silent pushes)
 self.addEventListener('push', (event) => {
   let payload = {
     title: 'Payment Desk',
@@ -74,13 +111,22 @@ self.addEventListener('push', (event) => {
     priority: 'normal',
     actionLabel: 'Open Desk',
     tag: null,
-    badgeCount: 1,
+    notificationId: null,
+    paymentItemId: null,
+    paymentRequestId: null,
+    vendorRequestId: null,
+    unreadCount: null,
   };
 
   if (event.data) {
     try {
       const parsed = event.data.json();
-      const parsedBadgeCount = Number(parsed.badgeCount);
+      const rawUnread =
+        parsed.unreadCount !== undefined && parsed.unreadCount !== null
+          ? Number(parsed.unreadCount)
+          : parsed.badgeCount !== undefined && parsed.badgeCount !== null
+            ? Number(parsed.badgeCount)
+            : NaN;
       const parsedTitle = parsed.title || 'Payment Desk';
       const rawCompanyCode =
         typeof parsed.companyCode === 'string' && parsed.companyCode.trim()
@@ -108,10 +154,26 @@ self.addEventListener('push', (event) => {
           typeof parsed.tag === 'string' && parsed.tag.trim()
             ? parsed.tag.trim()
             : null,
-        badgeCount:
-          Number.isFinite(parsedBadgeCount) && parsedBadgeCount > 0
-            ? Math.floor(parsedBadgeCount)
-            : 1,
+        notificationId:
+          typeof parsed.notificationId === 'string' && parsed.notificationId.trim()
+            ? parsed.notificationId.trim()
+            : null,
+        paymentItemId:
+          typeof parsed.paymentItemId === 'string' && parsed.paymentItemId.trim()
+            ? parsed.paymentItemId.trim()
+            : null,
+        paymentRequestId:
+          typeof parsed.paymentRequestId === 'string' && parsed.paymentRequestId.trim()
+            ? parsed.paymentRequestId.trim()
+            : null,
+        vendorRequestId:
+          typeof parsed.vendorRequestId === 'string' && parsed.vendorRequestId.trim()
+            ? parsed.vendorRequestId.trim()
+            : null,
+        unreadCount:
+          Number.isFinite(rawUnread) && rawUnread >= 0
+            ? Math.floor(rawUnread)
+            : null,
       };
     } catch {
       const text = event.data.text();
@@ -130,54 +192,102 @@ self.addEventListener('push', (event) => {
     ? '/notif-badge-vinmore.png?v=1'
     : '/notif-badge-indfurn.png?v=1';
   const vibrate = isUrgent ? [300, 100, 300, 100, 300] : [180, 90, 180];
-  const tag = payload.tag || `payment-desk-${Date.now()}`;
+  const tag = payload.tag || payload.notificationId || `payment-desk-${Date.now()}`;
   const actions = [
     { action: 'open', title: payload.actionLabel || 'Open Desk' },
     { action: 'dismiss', title: 'Dismiss' },
   ];
 
-  const tasks = [
+  // Close older OS notifications for the same item/request so prior stages never pile up
+  const closeOlderTask =
+    payload.paymentItemId || payload.paymentRequestId || payload.vendorRequestId
+      ? self.registration
+          .getNotifications()
+          .then((existingNotifs) => {
+            for (const n of existingNotifs) {
+              if (tag && n.tag === tag) continue;
+              if (
+                notificationMatchesEntity(n, {
+                  paymentItemId: payload.paymentItemId,
+                  paymentRequestId: payload.paymentRequestId,
+                  vendorRequestId: payload.vendorRequestId,
+                })
+              ) {
+                n.close();
+              }
+            }
+          })
+          .catch(() => { })
+      : Promise.resolve();
+
+  const showTask = closeOlderTask.then(() =>
     self.registration.showNotification(payload.title, {
       body: payload.body,
       icon,
       badge,
       silent: false,
-      data: { url: payload.url, action_url: payload.url },
+      data: {
+        url: payload.url,
+        action_url: payload.url,
+        notificationId: payload.notificationId,
+        paymentItemId: payload.paymentItemId,
+        paymentRequestId: payload.paymentRequestId,
+        vendorRequestId: payload.vendorRequestId,
+      },
       tag,
       renotify: true,
       vibrate,
       requireInteraction: isUrgent,
       actions,
-    }),
-  ];
+    })
+  );
 
-  if (
-    self.navigator &&
-    typeof self.navigator.setAppBadge === 'function'
-  ) {
-    tasks.push(
-      Promise.resolve(self.navigator.setAppBadge(payload.badgeCount)).catch(() => { })
-    );
-  }
+  const badgeTask =
+    payload.unreadCount !== null ? syncAppBadge(payload.unreadCount) : Promise.resolve();
 
-  event.waitUntil(Promise.all(tasks));
+  event.waitUntil(Promise.all([showTask, badgeTask]));
 });
 
 // Notification Click Deep-Link Handler
 self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
+  const clickedNotification = event.notification;
+  const clickedTag = clickedNotification.tag || null;
+  const clickedNotifId =
+    clickedNotification.data && clickedNotification.data.notificationId
+      ? String(clickedNotification.data.notificationId)
+      : null;
+
+  clickedNotification.close();
+
+  const updateBadgeAfterClose = self.registration
+    .getNotifications()
+    .then((openNotifs) => {
+      const remaining = openNotifs.filter((n) => {
+        if (n === clickedNotification) return false;
+        if (clickedTag && n.tag === clickedTag) return false;
+        const nId =
+          n.data && n.data.notificationId ? String(n.data.notificationId) : null;
+        if (clickedNotifId && nId === clickedNotifId) return false;
+        return true;
+      });
+      return syncAppBadge(remaining.length);
+    })
+    .catch(() => { });
+
   if (event.action === 'dismiss') {
+    event.waitUntil(updateBadgeAfterClose);
     return;
   }
 
   const rawUrl =
-    (event.notification.data &&
-      (event.notification.data.action_url || event.notification.data.url)) ||
+    (clickedNotification.data &&
+      (clickedNotification.data.action_url || clickedNotification.data.url)) ||
     '/';
   const targetUrl = new URL(rawUrl, self.location.origin).href;
 
-  event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+  const focusOrOpenTask = self.clients
+    .matchAll({ type: 'window', includeUncontrolled: true })
+    .then((clientList) => {
       for (const client of clientList) {
         if ('focus' in client) {
           client.focus();
@@ -194,51 +304,84 @@ self.addEventListener('notificationclick', (event) => {
         return self.clients.openWindow(targetUrl);
       }
       return undefined;
-    })
-  );
+    });
+
+  event.waitUntil(Promise.all([updateBadgeAfterClose, focusOrOpenTask]));
 });
 
-// Auto-close OS notifications when resolved directly inside the app
+// Sync launcher badge & prune stale OS notifications from the tray
 self.addEventListener('message', (event) => {
   const data = event.data;
-  if (!data || data.type !== 'CLOSE_RESOLVED_NOTIFICATIONS') {
+  if (!data || typeof data !== 'object') {
     return;
   }
 
-  event.waitUntil(
-    self.registration
-      .getNotifications()
-      .then((notifs) => {
-        for (const n of notifs) {
-          if (data.clearAll) {
-            n.close();
-            continue;
-          }
-          const targetUrl = String(
-            (n.data && (n.data.action_url || n.data.url)) || ''
-          );
-          const matchesItem =
-            data.paymentItemId && targetUrl.includes(String(data.paymentItemId));
-          const matchesRequest =
-            data.paymentRequestId &&
-            targetUrl.includes(String(data.paymentRequestId));
-          const matchesVendorRequest =
-            data.vendorRequestId &&
-            targetUrl.includes(String(data.vendorRequestId));
-          if (matchesItem || matchesRequest || matchesVendorRequest) {
-            n.close();
-          }
-        }
+  if (data.type === 'SYNC_NOTIFICATIONS') {
+    const rawCount = Number(data.unreadCount);
+    const unreadCount =
+      Number.isFinite(rawCount) && rawCount > 0 ? Math.floor(rawCount) : 0;
+    const activeUnreadSet = new Set(
+      Array.isArray(data.activeUnreadIds)
+        ? data.activeUnreadIds.filter(Boolean).map(String)
+        : []
+    );
 
-        if (
-          data.clearAll &&
-          self.navigator &&
-          typeof self.navigator.clearAppBadge === 'function'
-        ) {
-          return Promise.resolve(self.navigator.clearAppBadge()).catch(() => { });
-        }
-        return undefined;
-      })
-      .catch(() => { })
-  );
+    event.waitUntil(
+      Promise.all([
+        self.registration
+          .getNotifications()
+          .then((notifs) => {
+            for (const n of notifs) {
+              if (unreadCount === 0) {
+                n.close();
+                continue;
+              }
+              const notifId =
+                n.data && n.data.notificationId ? String(n.data.notificationId) : null;
+              const tagId = n.tag ? String(n.tag) : null;
+              const isStillActive =
+                (notifId && activeUnreadSet.has(notifId)) ||
+                (!notifId && tagId && activeUnreadSet.has(tagId));
+              if (!isStillActive) {
+                n.close();
+              }
+            }
+          })
+          .catch(() => { }),
+        syncAppBadge(unreadCount),
+      ])
+    );
+    return;
+  }
+
+  // Backward-compatible fallback for older tabs during rollout
+  if (data.type === 'CLOSE_RESOLVED_NOTIFICATIONS') {
+    event.waitUntil(
+      self.registration
+        .getNotifications()
+        .then((notifs) => {
+          for (const n of notifs) {
+            if (data.clearAll) {
+              n.close();
+              continue;
+            }
+            if (
+              notificationMatchesEntity(n, {
+                paymentItemId: data.paymentItemId,
+                paymentRequestId: data.paymentRequestId,
+                vendorRequestId: data.vendorRequestId,
+              })
+            ) {
+              n.close();
+            }
+          }
+
+          if (data.clearAll) {
+            return syncAppBadge(0);
+          }
+          return undefined;
+        })
+        .catch(() => { })
+    );
+  }
 });

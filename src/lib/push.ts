@@ -13,6 +13,11 @@ export interface PushPayload {
   priority?: 'urgent' | 'normal';
   actionLabel?: string;
   tag?: string;
+  paymentItemId?: string | null;
+  paymentRequestId?: string | null;
+  vendorRequestId?: string | null;
+  /** Exact inserted notification row ID per recipient user ID. */
+  notificationIdsByUser?: Record<string, string>;
 }
 
 export interface PushDispatchResult {
@@ -104,6 +109,14 @@ async function deliverPush(
         uniqueUserIds,
         payload.eventType
       ));
+    } else {
+      const { data: testProfiles } = await admin
+        .from('profiles')
+        .select('id, role, is_admin, is_active')
+        .in('id', uniqueUserIds);
+      for (const p of testProfiles || []) {
+        profilesById.set(p.id, p);
+      }
     }
     if (allowedIds.length === 0) return { delivered: 0, failed: 0 };
 
@@ -117,7 +130,9 @@ async function deliverPush(
       subsQuery,
       admin
         .from('notifications')
-        .select('id, recipient_user_id, event_type, title, body')
+        .select(
+          'id, recipient_user_id, event_type, title, body, payment_item_id, payment_request_id, vendor_request_id'
+        )
         .eq('is_read', false)
         .in('recipient_user_id', allowedIds)
         .order('created_at', { ascending: false }),
@@ -135,17 +150,33 @@ async function deliverPush(
     const unreadCountByUser = new Map<string, number>();
     // The row just saved for this alert, per recipient. Its ID doubles as the OS notification
     // tag, so the push and the open tab's fallback popup collapse into one.
-    const notificationIdByUser = new Map<string, string>();
+    const matchedRowByUser = new Map<
+      string,
+      {
+        id: string;
+        payment_item_id: string | null;
+        payment_request_id: string | null;
+        vendor_request_id: string | null;
+      }
+    >();
     if (!unreadRes.error && unreadRes.data) {
       for (const row of unreadRes.data) {
         if (!row.recipient_user_id) continue;
+        const explicitId = payload.notificationIdsByUser?.[row.recipient_user_id];
         if (
-          !notificationIdByUser.has(row.recipient_user_id) &&
-          row.event_type === payload.eventType &&
-          row.title === payload.title &&
-          row.body === payload.body
+          !matchedRowByUser.has(row.recipient_user_id) &&
+          (explicitId
+            ? row.id === explicitId
+            : row.event_type === payload.eventType &&
+              row.title === payload.title &&
+              row.body === payload.body)
         ) {
-          notificationIdByUser.set(row.recipient_user_id, row.id);
+          matchedRowByUser.set(row.recipient_user_id, {
+            id: row.id,
+            payment_item_id: row.payment_item_id ?? null,
+            payment_request_id: row.payment_request_id ?? null,
+            vendor_request_id: row.vendor_request_id ?? null,
+          });
         }
         const recipientProfile = profilesById.get(row.recipient_user_id);
         if (
@@ -180,7 +211,21 @@ async function deliverPush(
         try {
           let stringifiedPayload = payloadByUserId.get(sub.user_id);
           if (!stringifiedPayload) {
-            const badgeCount = Math.max(1, unreadCountByUser.get(sub.user_id) ?? 1);
+            const matchedRow = matchedRowByUser.get(sub.user_id);
+            const notificationId =
+              payload.notificationIdsByUser?.[sub.user_id] ?? matchedRow?.id ?? null;
+            const paymentItemId =
+              payload.paymentItemId ?? matchedRow?.payment_item_id ?? null;
+            const paymentRequestId =
+              payload.paymentRequestId ?? matchedRow?.payment_request_id ?? null;
+            const vendorRequestId =
+              payload.vendorRequestId ?? matchedRow?.vendor_request_id ?? null;
+            const unreadCount = unreadRes.error
+              ? selfTestEndpoint
+                ? 0
+                : 1
+              : Math.max(0, unreadCountByUser.get(sub.user_id) ?? 0);
+
             stringifiedPayload = JSON.stringify({
               title: payload.title,
               body: payload.body,
@@ -188,8 +233,13 @@ async function deliverPush(
               companyCode: resolvedCompanyCode,
               priority,
               actionLabel,
-              tag: notificationIdByUser.get(sub.user_id) ?? payload.tag,
-              badgeCount,
+              tag: notificationId ?? payload.tag,
+              notificationId,
+              paymentItemId,
+              paymentRequestId,
+              vendorRequestId,
+              unreadCount,
+              badgeCount: unreadCount,
             });
             payloadByUserId.set(sub.user_id, stringifiedPayload);
           }

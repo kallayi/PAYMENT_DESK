@@ -28,6 +28,7 @@ import {
   dispatchWorkflowNotification,
   filterRecipientsForEvent,
   resolveActionNotifications,
+  resolveStageNotificationsIfQueueEmpty,
 } from '@/lib/notifications-server';
 import { ensureSavedPaymentPurpose } from '@/lib/purposes-server';
 import { validateDocumentMagicBytes } from '@/lib/file-validation';
@@ -873,11 +874,17 @@ export async function verifyPayment(
   }
 
   if (updated.company_id) {
-    await resolveActionNotifications({
-      companyId: updated.company_id,
-      eventTypes: ['SUBMITTED_FOR_VERIFICATION'],
-      paymentItemIds: [updated.id],
-    });
+    await Promise.all([
+      resolveActionNotifications({
+        companyId: updated.company_id,
+        eventTypes: ['SUBMITTED_FOR_VERIFICATION'],
+        paymentItemIds: [updated.id],
+      }),
+      resolveStageNotificationsIfQueueEmpty({
+        companyId: updated.company_id,
+        stage: 'PENDING_VERIFICATION',
+      }),
+    ]);
     const partyName = getPaymentPayeeDisplay(updated).displayName;
     await dispatchWorkflowNotification({
       companyId: updated.company_id,
@@ -1080,17 +1087,35 @@ export async function cancelPayment(
     };
   }
 
-  await resolveActionNotifications({
-    companyId: existing.company_id || activeCompany.id,
-    eventTypes: [
-      'SUBMITTED_FOR_VERIFICATION',
-      'VERIFIED_FOR_APPROVAL',
-      'APPROVED',
-      'HELD',
-      'REJECTED',
-    ],
-    paymentItemIds: [updated.id],
-  });
+  const cancelCompanyId = existing.company_id || activeCompany.id;
+  const cancelledStage =
+    existing.status === 'PENDING_VERIFICATION' ||
+    existing.status === 'PENDING_APPROVAL' ||
+    existing.status === 'APPROVED'
+      ? existing.status
+      : null;
+
+  await Promise.all([
+    resolveActionNotifications({
+      companyId: cancelCompanyId,
+      eventTypes: [
+        'SUBMITTED_FOR_VERIFICATION',
+        'VERIFIED_FOR_APPROVAL',
+        'APPROVED',
+        'HELD',
+        'REJECTED',
+        'BANK_OTP_READY',
+        'BANK_OTP_RELEASED',
+      ],
+      paymentItemIds: [updated.id],
+    }),
+    cancelledStage
+      ? resolveStageNotificationsIfQueueEmpty({
+          companyId: cancelCompanyId,
+          stage: cancelledStage,
+        })
+      : Promise.resolve(),
+  ]);
 
   if (existing.recurring_reminder_id) {
     await syncReminderCompletionOnTransition({
@@ -1184,11 +1209,25 @@ export async function ownerApprovePayment(
   }
 
   if (updated.company_id) {
-    await resolveActionNotifications({
-      companyId: updated.company_id,
-      eventTypes: ['VERIFIED_FOR_APPROVAL', 'SUBMITTED_FOR_VERIFICATION'],
-      paymentItemIds: [updated.id],
-    });
+    await Promise.all([
+      resolveActionNotifications({
+        companyId: updated.company_id,
+        eventTypes: ['VERIFIED_FOR_APPROVAL', 'SUBMITTED_FOR_VERIFICATION', 'HELD'],
+        paymentItemIds: [updated.id],
+      }),
+      existing.status === 'PENDING_APPROVAL'
+        ? resolveStageNotificationsIfQueueEmpty({
+            companyId: updated.company_id,
+            stage: 'PENDING_APPROVAL',
+          })
+        : Promise.resolve(),
+      existing.status === 'PENDING_VERIFICATION'
+        ? resolveStageNotificationsIfQueueEmpty({
+            companyId: updated.company_id,
+            stage: 'PENDING_VERIFICATION',
+          })
+        : Promise.resolve(),
+    ]);
     const partyName = getPaymentPayeeDisplay(updated).displayName;
     await dispatchWorkflowNotification({
       companyId: updated.company_id,
@@ -1273,11 +1312,32 @@ export async function bulkApprovePayments(
     return { success: false, error: updateError.message || 'Failed to bulk approve payments.' };
   }
 
-  await resolveActionNotifications({
-    companyId: activeCompany.id,
-    eventTypes: ['VERIFIED_FOR_APPROVAL', 'SUBMITTED_FOR_VERIFICATION'],
-    paymentItemIds: eligibleIds,
-  });
+  const hadPendingApproval = eligibleItems.some(
+    (item) => item.status === 'PENDING_APPROVAL'
+  );
+  const hadPendingVerification = eligibleItems.some(
+    (item) => item.status === 'PENDING_VERIFICATION'
+  );
+
+  await Promise.all([
+    resolveActionNotifications({
+      companyId: activeCompany.id,
+      eventTypes: ['VERIFIED_FOR_APPROVAL', 'SUBMITTED_FOR_VERIFICATION', 'HELD'],
+      paymentItemIds: eligibleIds,
+    }),
+    hadPendingApproval
+      ? resolveStageNotificationsIfQueueEmpty({
+          companyId: activeCompany.id,
+          stage: 'PENDING_APPROVAL',
+        })
+      : Promise.resolve(),
+    hadPendingVerification
+      ? resolveStageNotificationsIfQueueEmpty({
+          companyId: activeCompany.id,
+          stage: 'PENDING_VERIFICATION',
+        })
+      : Promise.resolve(),
+  ]);
 
   const creatorIds = Array.from(
     new Set(
@@ -1376,11 +1436,20 @@ export async function ownerHoldPayment(
     };
   }
 
-  await resolveActionNotifications({
-    companyId: updated.company_id || activeCompany.id,
-    eventTypes: ['VERIFIED_FOR_APPROVAL', 'HELD'],
-    paymentItemIds: [updated.id],
-  });
+  const holdCompanyId = updated.company_id || activeCompany.id;
+  await Promise.all([
+    resolveActionNotifications({
+      companyId: holdCompanyId,
+      eventTypes: ['VERIFIED_FOR_APPROVAL', 'HELD'],
+      paymentItemIds: [updated.id],
+    }),
+    existing.status === 'PENDING_APPROVAL'
+      ? resolveStageNotificationsIfQueueEmpty({
+          companyId: holdCompanyId,
+          stage: 'PENDING_APPROVAL',
+        })
+      : Promise.resolve(),
+  ]);
 
   if (newStatus === 'ON_HOLD' && updated.company_id) {
     const partyName = getPaymentPayeeDisplay(updated).displayName;
@@ -1494,17 +1563,31 @@ export async function ownerRejectPayment(
   }
 
   if (updated.company_id) {
-    await resolveActionNotifications({
-      companyId: updated.company_id,
-      eventTypes: [
-        'SUBMITTED_FOR_VERIFICATION',
-        'VERIFIED_FOR_APPROVAL',
-        'APPROVED',
-        'HELD',
-        'REJECTED',
-      ],
-      paymentItemIds: [updated.id],
-    });
+    await Promise.all([
+      resolveActionNotifications({
+        companyId: updated.company_id,
+        eventTypes: [
+          'SUBMITTED_FOR_VERIFICATION',
+          'VERIFIED_FOR_APPROVAL',
+          'APPROVED',
+          'HELD',
+          'REJECTED',
+        ],
+        paymentItemIds: [updated.id],
+      }),
+      existing.status === 'PENDING_VERIFICATION'
+        ? resolveStageNotificationsIfQueueEmpty({
+            companyId: updated.company_id,
+            stage: 'PENDING_VERIFICATION',
+          })
+        : Promise.resolve(),
+      existing.status === 'PENDING_APPROVAL'
+        ? resolveStageNotificationsIfQueueEmpty({
+            companyId: updated.company_id,
+            stage: 'PENDING_APPROVAL',
+          })
+        : Promise.resolve(),
+    ]);
     const partyName = getPaymentPayeeDisplay(updated).displayName;
     await dispatchWorkflowNotification({
       companyId: updated.company_id,
@@ -1941,7 +2024,6 @@ export async function markPaymentPaid(
   await resolveSettledPaymentNotifications({
     companyId: existing.company_id || activeCompany.id,
     settledIds: [updated.id],
-    supabase,
   });
 
   revalidatePath('/payments');
@@ -1959,7 +2041,6 @@ export const markPaidWithUtr = markPaymentPaid;
 async function resolveSettledPaymentNotifications(params: {
   companyId: string;
   settledIds: string[];
-  supabase: Awaited<ReturnType<typeof createClient>>;
 }): Promise<void> {
   await Promise.all([
     resolveActionNotifications({
@@ -1979,25 +2060,11 @@ async function resolveSettledPaymentNotifications(params: {
       eventTypes: ['BANK_OTP_RELEASED'],
       clearAllCompanyForEvents: true,
     }),
+    resolveStageNotificationsIfQueueEmpty({
+      companyId: params.companyId,
+      stage: 'APPROVED',
+    }),
   ]);
-
-  try {
-    const { count: remainingApprovedCount, error: countError } = await params.supabase
-      .from('payment_items')
-      .select('id', { count: 'exact', head: true })
-      .eq('company_id', params.companyId)
-      .eq('status', 'APPROVED');
-
-    if (!countError && remainingApprovedCount === 0) {
-      await resolveActionNotifications({
-        companyId: params.companyId,
-        eventTypes: ['BANK_OTP_READY'],
-        clearAllCompanyForEvents: true,
-      });
-    }
-  } catch (err) {
-    console.warn('[Notifications] Remaining approved count check failed:', err);
-  }
 }
 
 /**
@@ -2250,7 +2317,6 @@ export async function settlePaymentBatch(
   await resolveSettledPaymentNotifications({
     companyId: activeCompany.id,
     settledIds: updatedPayments.map((p) => p.id).filter(Boolean),
-    supabase,
   });
 
   // 6. Dispatch next-action notifications & Web Push strictly to active Auditors for this company -> /audit
@@ -2300,7 +2366,17 @@ export async function settlePaymentBatch(
           is_read: false,
         }));
 
-        await admin.from('notifications').insert(notificationRows);
+        const { data: insertedNotifications } = await admin
+          .from('notifications')
+          .insert(notificationRows)
+          .select('id, recipient_user_id');
+
+        const notificationIdsByUser: Record<string, string> = {};
+        for (const row of insertedNotifications || []) {
+          if (row.recipient_user_id && row.id) {
+            notificationIdsByUser[row.recipient_user_id] = row.id;
+          }
+        }
 
         await sendPushToUsers(auditorIds, {
           title,
@@ -2310,6 +2386,8 @@ export async function settlePaymentBatch(
           eventType: 'BATCH_SETTLED',
           priority: 'normal',
           actionLabel: 'Audit Batch',
+          paymentItemId: updatedPayments[0]?.id || null,
+          notificationIdsByUser,
         });
       }
     }
@@ -2412,6 +2490,12 @@ export async function markPaymentAudited(
       error: updateError?.message || 'Failed to stamp payment as audited.',
     };
   }
+
+  await resolveActionNotifications({
+    companyId: existing.company_id || activeCompany.id,
+    eventTypes: ['BATCH_SETTLED'],
+    paymentItemIds: [updated.id],
+  });
 
   revalidatePath('/audit');
   revalidatePath('/history');

@@ -164,9 +164,19 @@ async function sendDirectRequestNotifications(params: {
       is_read: false,
     }));
 
-    const { error: insertError } = await admin.from('notifications').insert(rows);
+    const { data: insertedRows, error: insertError } = await admin
+      .from('notifications')
+      .insert(rows)
+      .select('id, recipient_user_id');
     if (insertError) {
       console.warn('[RequestNotifications] Insert error:', insertError.message);
+    }
+
+    const notificationIdsByUser: Record<string, string> = {};
+    for (const row of insertedRows || []) {
+      if (row.recipient_user_id && row.id) {
+        notificationIdsByUser[row.recipient_user_id] = row.id;
+      }
     }
 
     await sendPushToUsers(uniqueRecipients, {
@@ -177,6 +187,9 @@ async function sendDirectRequestNotifications(params: {
       eventType: params.eventType,
       priority: params.priority,
       actionLabel: params.actionLabel,
+      paymentItemId: params.paymentItemId || null,
+      paymentRequestId: params.paymentRequestId || null,
+      notificationIdsByUser,
     });
   } catch (err) {
     console.warn('[RequestNotifications] Non-blocking notification error:', err);
